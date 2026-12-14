@@ -12,10 +12,12 @@
   <header>
     <button id="power" type="button" aria-pressed="false"><span>Live ASCII</span><i></i></button>
     <div id="stats">Off. Ctrl+Shift+F9 switches it from anywhere.</div>
-    <div id="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" id="tabLive">Live screen</button><button type="button" role="tab" aria-selected="false" id="tabSnip">Snip to chat</button></div>
+    <div id="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" id="tabLive">Live screen</button><button type="button" role="tab" aria-selected="false" id="tabSnip">Picture or snip</button></div>
   </header>
 
   <section id="live">
+    <div class="pair top"><button class="btn main" id="shotBtn" type="button">Take ASCII screenshot</button><button class="btn" data-folder type="button">Open folder</button></div>
+    <p class="hint">Ctrl+Shift+F12 from anywhere. It's copied, and saved in Pictures.</p>
     <h2>Looks</h2>
     <div id="looks"></div>
 
@@ -43,7 +45,7 @@
     <div class="chips" id="colours" role="radiogroup" aria-label="Colour"></div>
 
     <h2>Where</h2>
-    <div class="pair" style="margin-top:0"><button class="btn" id="wholeBtn" type="button" disabled>Whole screen</button><button class="btn" id="areaBtn" type="button">Pick an area</button><button class="btn" id="saveBtn" type="button">Save picture</button></div>
+    <div class="pair" style="margin-top:0"><button class="btn" id="wholeBtn" type="button" disabled>Whole screen</button><button class="btn" id="areaBtn" type="button">Pick an area</button></div>
 
     <details id="tune"><summary>Fine tuning</summary>
       <div class="two" id="sliders"></div>
@@ -57,10 +59,12 @@
   </section>
 
   <section id="snip" hidden>
-    <button class="btn" id="snipBtn" type="button">Snip part of the screen</button>
-    <p class="hint">Or press Ctrl+Shift+F10 anywhere. The art is copied, ready to paste.</p>
+    <div class="pair top"><button class="btn main" id="openBtn" type="button">Open a picture</button><button class="btn main" id="snipBtn" type="button">Snip the screen</button></div>
+    <input type="file" id="file" accept="image/*" hidden>
+    <p class="hint" id="openMsg" role="status">Drop or paste a picture here too. Ctrl+Shift+F10 snips from anywhere.</p>
     <div id="last" hidden><pre id="art"></pre><p id="count"></p></div>
-    <div class="pair" id="again" hidden><button class="btn" id="copyBtn" type="button">Copy again</button></div>
+    <div class="pair" id="again" hidden><button class="btn" id="copyBtn" type="button">Copy</button><button class="btn" id="renderBtn" type="button">Save as ASCII image</button><button class="btn" data-folder type="button">Open folder</button></div>
+    <p class="hint" id="renderHint" hidden>The image is full size and uses the look from the Live screen tab.</p>
     <h2>Where it's going</h2>
     <div class="grid" id="plats" role="radiogroup" aria-label="Platform"></div>
     <div class="seg" role="radiogroup" aria-label="Screen it will be read on" style="margin-top:10px">
@@ -124,7 +128,7 @@ for (const l of LOOKS) $('look-' + l.id).onclick = () => { pickRadio('style', ST
 function tab(name) { for (const [t, s] of [['tabLive', 'live'], ['tabSnip', 'snip']]) { $(t).setAttribute('aria-selected', s === name); $(s).hidden = s !== name; } scrollTo(0, 0); push(); }
 $('tabLive').onclick = () => tab('live'); $('tabSnip').onclick = () => { tab('snip'); makeArt(); };
 
-let snip, text = '', label = '';
+let snip, original, text = '', label = '';
 function makeArt(copy) {
   if (!snip) return;
   const p = PLATFORMS.find(q => q.id === val('plat')), style = val('snipStyle');
@@ -133,35 +137,52 @@ function makeArt(copy) {
   text = p.wrap(lines); label = `Copied for ${p.name}: ${c.n.toLocaleString()} characters`;
   const [page, bubble, ink, line] = p[o.theme], st = document.documentElement.style;
   st.setProperty('--bubble', bubble); st.setProperty('--text', ink);
-  $('last').hidden = $('again').hidden = false; $('art').textContent = lines.join('\n');
+  $('last').hidden = $('again').hidden = $('renderHint').hidden = false; $('copyBtn').textContent = p.id === 'plain' ? 'Copy text' : 'Copy for ' + p.name; $('art').textContent = lines.join('\n');
   const fam = style === 'braille' ? DOTS : MONO, g = document.createElement('canvas').getContext('2d'); g.font = '100px ' + fam;
   const cw = Math.min(9, (($('last').clientWidth || 400) - 24) / wide), a = $('art').style;
   a.fontFamily = fam; a.fontSize = cw / (g.measureText(style === 'braille' ? '⣿' : 'M').width / 100) + 'px'; a.lineHeight = cw * o.ratio + 'px';
   $('count').textContent = `${c.n.toLocaleString()}${c.limit < Infinity ? ' of ' + c.limit.toLocaleString() : ''} characters, ${wide} wide` + (!p.code && style !== 'braille' ? `. ${p.name} may shift these out of line; braille stays straight.` : '');
   if (copy) send({ t: 'copy', text, label });
 }
-async function gotSnip(url) {
-  const im = new Image(); im.src = url; await im.decode();
-  const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
-  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0, c.width, c.height); tab('snip');
-  snip = makeSource(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height); makeArt(true);
+async function gotSnip(url, copy = true) {
+  const im = new Image(); im.src = url; await im.decode(); original = im;
+  const { c, g } = sized(im, 1, 1600); tab('snip');
+  snip = makeSource(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height); makeArt(copy);
+}
+// Draws the picture with its longer side between two sizes.
+function sized(im, least, most) {
+  const iw = im.naturalWidth || 800, ih = im.naturalHeight || 800, big = Math.max(iw, ih), k = Math.min(most, Math.max(least, big)) / big, c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(iw * k)); c.height = Math.max(1, Math.round(ih * k));
+  const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); return { c, g };
+}
+async function openPicture(f) {
+  if (!f) return;
+  tab('snip'); const url = URL.createObjectURL(f);
+  try { await gotSnip(url, false); $('openMsg').textContent = f.name || 'Pasted picture'; } catch { $('openMsg').textContent = 'That file did not open as a picture. Try a JPG, PNG or WebP.'; } finally { URL.revokeObjectURL(url); }
 }
 
 let on = false;
 host?.addEventListener('message', ({ data: m }) => {
   if (m.t === 'state') {
     on = m.on; $('power').setAttribute('aria-pressed', on); view = m;
-    $('wholeBtn').disabled = !m.area; $('areaBtn').textContent = m.area ? 'Change area' : 'Pick an area'; $('saveBtn').disabled = !on;
+    $('wholeBtn').disabled = !m.area; $('areaBtn').textContent = m.area ? 'Change area' : 'Pick an area';
     $('sizeOut').textContent = `${Math.ceil(m.w / px).toLocaleString()} × ${Math.ceil(m.h / px / 2).toLocaleString()} characters`;
     $('stats').textContent = on ? 'Starting…' : 'Off. Ctrl+Shift+F9 switches it from anywhere.';
   } else if (m.t === 'stats' && on) $('stats').textContent = m.fps > 5 ? `${m.fps} frames a second, ${m.lag < 1 ? 'under 1' : m.lag} ms behind your screen` + (m.content < m.fps * .8 ? `. What you're watching has ${m.content}.` : '') : 'Nothing is moving, so it is resting';
   else if (m.t === 'snip') gotSnip(m.img);
 });
 $('power').onclick = () => send({ t: 'toggle' }); $('snipBtn').onclick = () => send({ t: 'snip' }); $('areaBtn').onclick = () => send({ t: 'area' });
-$('wholeBtn').onclick = () => send({ t: 'whole' }); $('saveBtn').onclick = () => send({ t: 'save' }); $('copyBtn').onclick = () => send({ t: 'copy', text, label });
+$('wholeBtn').onclick = () => send({ t: 'whole' }); $('shotBtn').onclick = () => send({ t: 'shot' });
+for (const b of document.querySelectorAll('[data-folder]')) b.onclick = () => send({ t: 'folder' }); $('copyBtn').onclick = () => send({ t: 'copy', text, label });
 $('reset').onclick = () => { for (const [id, , , , v] of SLIDERS) $(id).value = v; $('dither').value = '0'; $('invert').checked = false; $('instant').checked = true; push(); makeArt(); };
 document.addEventListener('input', e => { if (e.target.id === 'size') px = sizesFor()[e.target.value]; else if (e.target.name === 'style') setSize(px); push(); if (!$('snip').hidden) makeArt(); });
+$('openBtn').onclick = () => $('file').click(); $('file').onchange = e => { openPicture(e.target.files[0]); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
+addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); openPicture(e.dataTransfer.files[0]); });
+addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])].find(q => q.type.startsWith('image/')); if (f) { e.preventDefault(); openPicture(f); } });
+// Small pictures are enlarged first so there is room for plenty of characters.
+$('renderBtn').onclick = () => { const { c, g } = sized(original, 1920, 3840); g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height); send({ t: 'render', img: c.toDataURL('image/png') }); };
 push(); send({ t: 'ready' });
 </script>
 </body>

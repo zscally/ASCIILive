@@ -18,11 +18,12 @@ sealed class App : ApplicationContext {
     var ic = MakeIcon(); panel = new PanelForm(ic);
     var m = new ContextMenuStrip(); toggleItem = new ToolStripMenuItem("Turn on live ASCII", null, (_, _) => Toggle()) { ShortcutKeyDisplayString = "Ctrl+Shift+F9" }; m.Items.Add(toggleItem);
     m.Items.Add(new ToolStripMenuItem("Snip to chat art", null, (_, _) => Snip()) { ShortcutKeyDisplayString = "Ctrl+Shift+F10" });
+    m.Items.Add(new ToolStripMenuItem("Take an ASCII screenshot", null, (_, _) => Screenshot()) { ShortcutKeyDisplayString = "Ctrl+Shift+F12" });
     m.Items.Add(new ToolStripMenuItem("Controls", null, (_, _) => ShowPanel(true)) { ShortcutKeyDisplayString = "Ctrl+Shift+F11" });
     m.Items.Add(new ToolStripSeparator()); m.Items.Add("Quit", null, (_, _) => Quit());
     tray = new NotifyIcon { Icon = ic, Text = "ASCII overlay", Visible = true, ContextMenuStrip = m }; tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowPanel(true); };
-    keys.Hit = id => { if (id == 1) Toggle(); else if (id == 2) Snip(); else ShowPanel(!panel.Visible); };
-    var taken = new List<string>(); for (int i = 1; i <= 3; i++) if (!Win.RegisterHotKey(keys.Handle, i, 0x2 | 0x4 | 0x4000, (uint)(0x77 + i))) taken.Add("F" + (8 + i));
+    keys.Hit = id => { if (id == 1) Toggle(); else if (id == 2) Snip(); else if (id == 3) ShowPanel(!panel.Visible); else Screenshot(); };
+    var taken = new List<string>(); for (int i = 1; i <= 4; i++) if (!Win.RegisterHotKey(keys.Handle, i, 0x2 | 0x4 | 0x4000, (uint)(0x77 + i))) taken.Add("F" + (8 + i));
     tick.Tick += (_, _) => Tick(); tick.Start();
     panel.Show(); panel.Place(); Win.Top(panel);
     _ = Begin(taken);
@@ -39,7 +40,9 @@ sealed class App : ApplicationContext {
       case "snip": Snip(); break;
       case "area": PickArea(); break;
       case "whole": SetArea(null); break;
-      case "save": SavePicture(); break;
+      case "shot": Screenshot(); break;
+      case "folder": Directory.CreateDirectory(Folder); Process.Start(new ProcessStartInfo(Folder) { UseShellExecute = true }); break;
+      case "render": RenderPicture(e.GetProperty("img").GetString()); break;
       case "copy": Copy(e.GetProperty("text").GetString(), e.GetProperty("label").GetString()); break;
     }
     Spy?.Invoke(e);
@@ -92,18 +95,33 @@ sealed class App : ApplicationContext {
     using var f = Pick("Drag the area to turn into live ASCII. Esc cancels."); if (f == null) return;
     area = new Rectangle(f.Bounds.X + f.Picked.X, f.Bounds.Y + f.Picked.Y, f.Picked.Width, f.Picked.Height); Off(); On(); State();
   }
-  void SavePicture() {
-    if (live == null) { toast.Say("Turn on live ASCII first."); return; }
-    live.Grab(b => {
-      string msg; try {
-        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "ASCII overlay"); Directory.CreateDirectory(dir);
-        b.Save(Path.Combine(dir, $"ascii-{DateTime.Now:yyyy-MM-dd-HHmmss}.png")); msg = "Saved to Pictures, in the ASCII overlay folder.";
-      } catch (Exception e) { msg = "Could not save the picture. " + e.Message; } finally { b.Dispose(); }
-      OnUi(() => toast.Say(msg));
+  public string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "ASCII overlay");
+  /// Exactly what the live overlay shows. With live off, the screen is converted once in the chosen look.
+  public void Screenshot() {
+    if (live != null) { live.Grab(b => Keep(b, "Screenshot")); return; }
+    var r = area ?? Screen.FromPoint(Cursor.Position).Bounds; var shot = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb);
+    using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+    Convert1(shot, "Screenshot");
+  }
+  void RenderPicture(string url) {
+    try { using var ms = new MemoryStream(Convert.FromBase64String(url[(url.IndexOf(',') + 1)..])); using var b = new Bitmap(ms); Convert1(new Bitmap(b), "Picture"); }
+    catch (Exception e) { toast.Say("Could not convert that picture. " + e.Message); }
+  }
+  void Convert1(Bitmap b, string what) {
+    var s = settings with { Lens = 0, See = 0 };
+    Task.Run(() => { try { using (b) Keep(Pipeline.Still(b, s), what); } catch (Exception e) { OnUi(() => toast.Say("Could not convert that. " + e.Message)); } });
+  }
+  /// Saves and copies a finished picture. Called from background threads.
+  void Keep(Bitmap b, string what) {
+    string failed = null;
+    try { Directory.CreateDirectory(Folder); b.Save(Path.Combine(Folder, $"ascii-{DateTime.Now:yyyy-MM-dd-HHmmss-fff}.png")); } catch (Exception e) { failed = e.Message; }
+    OnUi(() => {
+      bool copied = NoClipboard; using (b) if (!NoClipboard) try { Clipboard.SetDataObject(b, true, 8, 40); copied = true; } catch (ExternalException) { }
+      toast.Say(failed != null ? $"{what} {(copied ? "copied, but not saved" : "not saved")}. {failed}" : copied ? $"{what} copied, and saved in Pictures" : $"{what} saved in Pictures. Another app is holding the clipboard.");
     });
   }
   public void ShowPanel(bool on) { if (on) { panel.Show(); panel.Activate(); Win.Top(panel); State(); } else panel.Hide(); }
-  public void Quit() { tick.Stop(); Off(); tray.Visible = false; for (int i = 1; i <= 3; i++) Win.UnregisterHotKey(keys.Handle, i); panel.Quitting = true; panel.Close(); ExitThread(); }
+  public void Quit() { tick.Stop(); Off(); tray.Visible = false; for (int i = 1; i <= 4; i++) Win.UnregisterHotKey(keys.Handle, i); panel.Quitting = true; panel.Close(); ExitThread(); }
   static Icon MakeIcon() {
     using var b = new Bitmap(32, 32); using var g = Graphics.FromImage(b); g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(Color.FromArgb(247, 229, 139));
     using var f = new Font("Consolas", 25, FontStyle.Bold, GraphicsUnit.Pixel); using var br = new SolidBrush(Color.FromArgb(29, 42, 120)); using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -234,6 +252,9 @@ static class Test {
         using (var shot = new Bitmap(900, 560)) { using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(200, 200, 0, 0, shot.Size); shot.Save(Path.Combine(dir, "on-monitor.png")); }
         SetWindowDisplayAffinity(app.Overlay.Handle, 0x11); await Task.Delay(150); await Save("live-a.png"); await Task.Delay(300); await Save("live-b.png");
         app.SetSettings(new Settings { Style = 1, Size = 8 }); await Task.Delay(300); await Save("live-shaped.png");
+        app.Folder = Path.Combine(dir, "shots"); app.NoClipboard = true; async Task<string> Count(int want) { for (int i = 0; i < 60 && (!Directory.Exists(app.Folder) || Directory.GetFiles(app.Folder).Length < want); i++) await Task.Delay(50); await Task.Delay(150); return (Directory.Exists(app.Folder) ? Directory.GetFiles(app.Folder).Length : 0) + " of " + want; }
+        app.Screenshot(); log.Add("screenshot while live: " + await Count(1)); app.Toggle(); app.Screenshot(); log.Add("screenshot while off: " + await Count(2));
+        await app.Panel.Web.CoreWebView2.ExecuteScriptAsync("fetch('looks/dots.png').then(r => r.blob()).then(async b => { await openPicture(new File([b], 'x.png', { type: 'image/png' })); $('renderBtn').click(); })"); log.Add("picture saved as ASCII: " + await Count(3)); app.Toggle();
         app.SetArea(null); app.SetSettings(new Settings { Size = 4 }); await Measure("whole screen braille 4px", 1500);
         app.SetSettings(new Settings { Style = 1, Size = 6 }); await Measure("whole screen shaped 6px", 1500);
         moving = false; await Measure("whole screen, test window still", 1500);

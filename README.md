@@ -11,12 +11,15 @@ Turns your whole Windows desktop into ASCII in real time, on the graphics card, 
 - Five character styles, four colour modes, see-through, and a clear spot that follows the mouse.
 - Runs at the monitor's refresh rate (measured at 144 Hz on an RTX 5070, under 0.5 ms of graphics time per frame).
 - **Snip to chat:** drag a box around anything and get art sized for Discord, WhatsApp, Telegram and more.
+- **Pictures:** open, drop or paste one, then copy it as chat art or save it as a full-size ASCII image.
+- **ASCII screenshots:** one shortcut copies what the overlay shows and saves it in Pictures, in the `ASCII overlay` folder.
 
 | Shortcut | What it does |
 |---|---|
 | Ctrl+Shift+F9 | Live ASCII on or off |
 | Ctrl+Shift+F10 | Snip to chat |
 | Ctrl+Shift+F11 | Show or hide the controls |
+| Ctrl+Shift+F12 | Take an ASCII screenshot |
 
 ### Build and run
 
@@ -28,7 +31,7 @@ dotnet build -c Release -o app
 .\app\AsciiOverlay.exe
 ```
 
-The overlay hides itself from screen capture, because otherwise it would keep converting its own picture. It won't appear in screenshots, OBS or screen sharing; use **Save picture** instead.
+The overlay hides itself from screen capture, because otherwise it would keep converting its own picture. It won't appear in the Windows Snipping Tool, OBS or screen sharing; press Ctrl+Shift+F12 for a screenshot instead.
 
 ## The web page (`ascii-art-generator.html`)
 

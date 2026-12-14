@@ -55,8 +55,11 @@ summary::after{content:"Show";font-size:15px;font-weight:400;text-decoration:und
 details[open] summary::after{content:"Hide"}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
 
-#snipBtn{width:100%;background:var(--ink);color:var(--paper-lit);min-height:54px;font-size:18px;margin-top:18px}
-#snipBtn:hover{background:#33419a}
+.main{background:var(--ink);color:var(--paper-lit);min-height:50px}
+.main:hover{background:#33419a}
+.pair.top{margin-top:16px}
+.pair.top .main{flex:2}
+body.drop #panel{outline:6px dashed #e0245e;outline-offset:-6px}
 #last{margin-top:12px;border-radius:6px;padding:12px;background:var(--bubble);color:var(--text);overflow:hidden}
 #last pre{margin:0;white-space:pre;overflow:hidden}
 #last p{font-size:14px;margin-top:8px}
