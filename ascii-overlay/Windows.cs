@@ -13,6 +13,7 @@ static class Win {
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
   /// Keeps our windows out of the captured picture, so the overlay never sees itself.
   public static void HideFromCapture(Form f) { if (!SetWindowDisplayAffinity(f.Handle, 0x11)) throw new Exception("This needs Windows 10 version 2004 or newer."); }
+  public static void ShowToCapture(Form f) => SetWindowDisplayAffinity(f.Handle, 0);
   public static void Top(Form f) { if (f is { IsDisposed: false, Visible: true }) SetWindowPos(f.Handle, -1, 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x200); }
 }
 

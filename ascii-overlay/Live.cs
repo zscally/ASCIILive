@@ -141,6 +141,11 @@ sealed class Live {
     using var d = dev.QueryInterface<IDXGIDevice1>(); try { d.GPUThreadPriority = 7; } catch (SharpGenException) { }
     d.MaximumFrameLatency = 3; // never wait in line; see Present
   }
+  // Freezing holds the last desktop frame. `held` runs once the loop has let go of the screen, when it is safe to become visible to capture.
+  volatile int hold; volatile Action held; int holds;
+  public bool Frozen => hold != 0;
+  public void Freeze(Action ready) { held = ready; hold = ++holds; }
+  public void Thaw() { hold = 0; }
   public void Grab(Action<Bitmap> done) { want = done; dirty = true; }
   public void Stop() { stop = true; thread.Join(1500); }
 
@@ -204,9 +209,19 @@ sealed class Live {
       using var chain = factory.CreateSwapChainForHwnd(dev, hwnd, new SwapChainDescription1 { Width = (uint)w, Height = (uint)h, Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0), BufferUsage = Usage.RenderTargetOutput, BufferCount = 3, SwapEffect = SwapEffect.FlipDiscard, Scaling = Scaling.None, AlphaMode = Vortice.DXGI.AlphaMode.Ignore, Flags = tear ? SwapChainFlags.AllowTearing : SwapChainFlags.None });
       using var back = chain.GetBuffer<ID3D11Texture2D>(0); using var rtv = dev.CreateRenderTargetView(back);
       using var t0 = dev.CreateQuery(new QueryDescription(QueryType.Timestamp)); using var t1 = dev.CreateQuery(new QueryDescription(QueryType.Timestamp)); using var dj = dev.CreateQuery(new QueryDescription(QueryType.TimestampDisjoint));
-      IDXGIOutputDuplication dup = null; bool have = false, timing = false; int tries = 0;
+      IDXGIOutputDuplication dup = null; bool have = false, timing = false; int tries = 0, holding = 0; var pointer = Point.Empty;
       try {
         while (!stop) {
+          int wanted = hold;
+          if (wanted != 0 && have) {
+            if (holding != wanted) { if (holding == 0) pointer = Cursor.Position; holding = wanted; dup?.Dispose(); dup = null; held?.Invoke(); }
+            if (!dirty) { Thread.Sleep(8); continue; }
+            dirty = false; pipe.Render(settings, rtv, w, h, area.X - mon.X, area.Y - mon.Y, new Point(pointer.X - area.X, pointer.Y - area.Y));
+            var still = want; if (still != null) { want = null; still(pipe.Read(back, w, h)); }
+            chain.Present(0, tear ? PresentFlags.AllowTearing : PresentFlags.Restart).CheckError(); continue;
+          }
+          // Give Windows time to hide us from capture again, so the first new frame is the real desktop.
+          if (holding != 0) { holding = 0; have = false; Thread.Sleep(120); }
           if (dup == null) {
             // Sign-in prompts and display changes take the screen away for a moment; keep asking.
             try { dup = output.DuplicateOutput(dev); tries = 0; }

@@ -19,11 +19,12 @@ sealed class App : ApplicationContext {
     var m = new ContextMenuStrip(); toggleItem = new ToolStripMenuItem("Turn on live ASCII", null, (_, _) => Toggle()) { ShortcutKeyDisplayString = "Ctrl+Shift+F9" }; m.Items.Add(toggleItem);
     m.Items.Add(new ToolStripMenuItem("Snip to chat art", null, (_, _) => Snip()) { ShortcutKeyDisplayString = "Ctrl+Shift+F10" });
     m.Items.Add(new ToolStripMenuItem("Take an ASCII screenshot", null, (_, _) => Screenshot()) { ShortcutKeyDisplayString = "Ctrl+Shift+F12" });
+    m.Items.Add(new ToolStripMenuItem("Freeze or unfreeze", null, (_, _) => Freeze()) { ShortcutKeyDisplayString = "Ctrl+Shift+F8" });
     m.Items.Add(new ToolStripMenuItem("Controls", null, (_, _) => ShowPanel(true)) { ShortcutKeyDisplayString = "Ctrl+Shift+F11" });
     m.Items.Add(new ToolStripSeparator()); m.Items.Add("Quit", null, (_, _) => Quit());
     tray = new NotifyIcon { Icon = ic, Text = "ASCII overlay", Visible = true, ContextMenuStrip = m }; tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowPanel(true); };
-    keys.Hit = id => { if (id == 1) Toggle(); else if (id == 2) Snip(); else if (id == 3) ShowPanel(!panel.Visible); else Screenshot(); };
-    var taken = new List<string>(); for (int i = 1; i <= 4; i++) if (!Win.RegisterHotKey(keys.Handle, i, 0x2 | 0x4 | 0x4000, (uint)(0x77 + i))) taken.Add("F" + (8 + i));
+    keys.Hit = id => { if (id == 0) Freeze(); else if (id == 1) Toggle(); else if (id == 2) Snip(); else if (id == 3) ShowPanel(!panel.Visible); else Screenshot(); };
+    var taken = new List<string>(); for (int i = 0; i <= 4; i++) if (!Win.RegisterHotKey(keys.Handle, i, 0x2 | 0x4 | 0x4000, (uint)(0x77 + i))) taken.Add("F" + (8 + i));
     tick.Tick += (_, _) => Tick(); tick.Start();
     panel.Show(); panel.Place(); Win.Top(panel);
     _ = Begin(taken);
@@ -41,6 +42,7 @@ sealed class App : ApplicationContext {
       case "area": PickArea(); break;
       case "whole": SetArea(null); break;
       case "shot": Screenshot(); break;
+      case "freeze": Freeze(); break;
       case "folder": Directory.CreateDirectory(Folder); Process.Start(new ProcessStartInfo(Folder) { UseShellExecute = true }); break;
       case "render": RenderPicture(e.GetProperty("img").GetString()); break;
       case "copy": Copy(e.GetProperty("text").GetString(), e.GetProperty("label").GetString()); break;
@@ -54,13 +56,13 @@ sealed class App : ApplicationContext {
   }
   void State() {
     var on = overlay?.Bounds ?? area ?? Screen.FromControl(panel).Bounds;
-    panel.Send(new { t = "state", on = live != null, area = area != null, w = on.Width, h = on.Height });
+    panel.Send(new { t = "state", on = live != null, frozen = live is { Frozen: true }, area = area != null, w = on.Width, h = on.Height });
     toggleItem.Text = live != null ? "Turn off live ASCII" : "Turn on live ASCII";
   }
   public void SetArea(Rectangle? r) { area = r; if (live != null) { Off(); On(); } State(); }
   public void SetSettings(Settings s) {
     bool rebuild = live != null && s.Instant != settings.Instant; settings = s; // this choice is fixed when the overlay starts
-    if (rebuild) { Off(); On(); } else live?.Set(s);
+    if (rebuild) { Off(); On(); State(); } else live?.Set(s);
   }
   public void Toggle() { if (live != null) Off(); else On(); State(); }
   void On() {
@@ -68,12 +70,23 @@ sealed class App : ApplicationContext {
     live = new Live(overlay.Handle, r, settings, msg => OnUi(() => { Off(); State(); toast.Say("Live ASCII stopped. " + msg); }));
     lastFrames = lastContent = 0; lastAt = Stopwatch.GetTimestamp(); Raise();
   }
+  /// Holds one frame and lets screen capture see it, so the Snipping Tool works. Again to carry on.
+  public void Freeze() {
+    if (live is { Frozen: true }) { Thaw(); State(); return; }
+    if (live == null) On();
+    var mine = live; mine.Freeze(() => OnUi(() => {
+      if (live != mine || !mine.Frozen) return; // already carried on
+      Win.ShowToCapture(overlay); toast.Say("Frozen. Win+Shift+S to snip it, Ctrl+Shift+F8 to carry on."); State();
+    }));
+    State();
+  }
+  void Thaw() { if (live is { Frozen: true }) { Win.HideFromCapture(overlay); live.Thaw(); } }
   /// Background threads report here; harmless if the app is already closing.
   void OnUi(Action act) { try { if (!panel.IsDisposed) panel.BeginInvoke(act); } catch (InvalidOperationException) { } }
   void Off() { live?.Stop(); live = null; overlay?.Dispose(); overlay = null; }
   void Raise() { Win.Top(overlay); Win.Top(panel); Win.Top(toast); }
   void Tick() {
-    if (live == null) return;
+    if (live == null || live.Frozen) return; // while frozen, stay underneath the Snipping Tool
     if (!picking) Raise(); // stay above windows that opened since
     var s = live.Stats; long now = Stopwatch.GetTimestamp(); double sec = (now - lastAt) / (double)Stopwatch.Frequency;
     if (panel.Visible) panel.Send(new { t = "stats", fps = Math.Round((s.frames - lastFrames) / sec), content = Math.Round((live.Content - lastContent) / sec), lag = Math.Max(0, Math.Round(live.ShowMs, 1)) });
@@ -81,6 +94,7 @@ sealed class App : ApplicationContext {
   }
   PickForm Pick(string hint) {
     if (picking) return null;
+    if (live is { Frozen: true }) { Thaw(); State(); Thread.Sleep(80); } // pick from the real screen, not the characters
     picking = true; bool vis = panel.Visible; if (vis) panel.Hide();
     try { var f = new PickForm(Screen.FromPoint(Cursor.Position), hint); if (f.ShowDialog() == DialogResult.OK) return f; f.Dispose(); return null; }
     finally { if (vis) panel.Show(); picking = false; Raise(); }
@@ -121,7 +135,7 @@ sealed class App : ApplicationContext {
     });
   }
   public void ShowPanel(bool on) { if (on) { panel.Show(); panel.Activate(); Win.Top(panel); State(); } else panel.Hide(); }
-  public void Quit() { tick.Stop(); Off(); tray.Visible = false; for (int i = 1; i <= 4; i++) Win.UnregisterHotKey(keys.Handle, i); panel.Quitting = true; panel.Close(); ExitThread(); }
+  public void Quit() { tick.Stop(); Off(); tray.Visible = false; for (int i = 0; i <= 4; i++) Win.UnregisterHotKey(keys.Handle, i); panel.Quitting = true; panel.Close(); ExitThread(); }
   static Icon MakeIcon() {
     using var b = new Bitmap(32, 32); using var g = Graphics.FromImage(b); g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(Color.FromArgb(247, 229, 139));
     using var f = new Font("Consolas", 25, FontStyle.Bold, GraphicsUnit.Pixel); using var br = new SolidBrush(Color.FromArgb(29, 42, 120)); using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -147,6 +161,8 @@ static class Program {
 
 /// Developer checks: "--still in.png outFolder" renders every style; "--test outFolder" measures live speed.
 static class Test {
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte scan, uint flags, nuint extra);
+  public static bool Snipper = Environment.GetEnvironmentVariable("ASCII_TEST_SNIPPING_TOOL") == "1";
   public static void Still(string input, string dir) {
     using var b = new Bitmap(input);
     foreach (var (n, s) in new[] { ("a", new Settings { Size = 4 }), ("b", new Settings { Style = 1, Size = 4 }), ("c", new Settings { Style = 1, Size = 6 }), ("d", new Settings { Style = 2, Size = 6, Colour = 2 }), ("e", new Settings { Size = 2, Colour = 3 }), ("f", new Settings { Style = 1, Size = 8, Clarity = .5f, Lens = 90 }) }) {
@@ -253,6 +269,18 @@ static class Test {
         SetWindowDisplayAffinity(app.Overlay.Handle, 0x11); await Task.Delay(150); await Save("live-a.png"); await Task.Delay(300); await Save("live-b.png");
         app.SetSettings(new Settings { Style = 1, Size = 8 }); await Task.Delay(300); await Save("live-shaped.png");
         app.Folder = Path.Combine(dir, "shots"); app.NoClipboard = true; async Task<string> Count(int want) { for (int i = 0; i < 60 && (!Directory.Exists(app.Folder) || Directory.GetFiles(app.Folder).Length < want); i++) await Task.Delay(50); await Task.Delay(150); return (Directory.Exists(app.Folder) ? Directory.GetFiles(app.Folder).Length : 0) + " of " + want; }
+        Bitmap Seen() { var r = app.Overlay.Bounds; var b = new Bitmap(r.Width, r.Height); using (var g = Graphics.FromImage(b)) g.CopyFromScreen(r.Location, Point.Empty, r.Size); return b; }
+        double Differ(Bitmap p, Bitmap q) { int n = 0, d = 0; for (int y = 0; y < p.Height; y += 7) for (int x = 0; x < p.Width; x += 7) { n++; var c = p.GetPixel(x, y); var e = q.GetPixel(x, y); if (Math.Abs(c.R - e.R) + Math.Abs(c.G - e.G) + Math.Abs(c.B - e.B) > 24) d++; } return Math.Round(100.0 * d / n, 1); }
+        var keep = new TaskCompletionSource<Bitmap>();
+        app.Freeze(); await Task.Delay(400); using var f1 = Seen(); f1.Save(Path.Combine(dir, "frozen.png")); app.Current.Grab(b => keep.SetResult(b)); using var f2 = await keep.Task;
+        await Task.Delay(700); using var f3 = Seen(); log.Add($"frozen: capture differs from the overlay's own picture by {Differ(f1, f2)}%, and after 0.7 s by {Differ(f1, f3)}%");
+        if (Snipper) {
+          keybd_event(0x5B, 0, 0, 0); keybd_event(0x10, 0, 0, 0); keybd_event(0x53, 0, 0, 0); keybd_event(0x53, 0, 2, 0); keybd_event(0x10, 0, 2, 0); keybd_event(0x5B, 0, 2, 0);
+          await Task.Delay(2500); app.Overlay.Hide(); await Task.Delay(300); using (var s = Seen()) s.Save(Path.Combine(dir, "snipping-tool.png"));
+          keybd_event(0x1B, 0, 0, 0); keybd_event(0x1B, 0, 2, 0); await Task.Delay(600); app.Overlay.Show();
+        }
+        app.Freeze(); await Task.Delay(700); await Save("thawed.png"); using (var s = Seen()) s.Save(Path.Combine(dir, "thawed-capture.png")); long c0 = app.Current.Content; await Task.Delay(500); log.Add("new frames in half a second after unfreezing: " + (app.Current.Content - c0));
+        app.Freeze(); app.Freeze(); app.Freeze(); await Task.Delay(400); log.Add("three quick presses, frozen: " + app.Current.Frozen); using (var s = Seen()) log.Add($"and visible to capture: {Differ(s, f1) < 100}"); app.Freeze(); await Task.Delay(400);
         app.Screenshot(); log.Add("screenshot while live: " + await Count(1)); app.Toggle(); app.Screenshot(); log.Add("screenshot while off: " + await Count(2));
         await app.Panel.Web.CoreWebView2.ExecuteScriptAsync("fetch('looks/dots.png').then(r => r.blob()).then(async b => { await openPicture(new File([b], 'x.png', { type: 'image/png' })); $('renderBtn').click(); })"); log.Add("picture saved as ASCII: " + await Count(3)); app.Toggle();
         app.SetArea(null); app.SetSettings(new Settings { Size = 4 }); await Measure("whole screen braille 4px", 1500);

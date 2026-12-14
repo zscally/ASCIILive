@@ -16,6 +16,7 @@ Turns your whole Windows desktop into ASCII in real time, on the graphics card, 
 
 | Shortcut | What it does |
 |---|---|
+| Ctrl+Shift+F8 | Freeze on one frame, or carry on |
 | Ctrl+Shift+F9 | Live ASCII on or off |
 | Ctrl+Shift+F10 | Snip to chat |
 | Ctrl+Shift+F11 | Show or hide the controls |
@@ -31,7 +32,7 @@ dotnet build -c Release -o app
 .\app\AsciiOverlay.exe
 ```
 
-The overlay hides itself from screen capture, because otherwise it would keep converting its own picture. It won't appear in the Windows Snipping Tool, OBS or screen sharing; press Ctrl+Shift+F12 for a screenshot instead.
+The overlay hides itself from screen capture, because otherwise it would keep converting its own picture. It won't appear in the Windows Snipping Tool, OBS or screen sharing; press Ctrl+Shift+F12 for a screenshot instead, or Ctrl+Shift+F8 to freeze one frame that screen capture can see.
 
 ## The web page (`ascii-art-generator.html`)
 

@@ -18,6 +18,8 @@
   <section id="live">
     <div class="pair top"><button class="btn main" id="shotBtn" type="button">Take ASCII screenshot</button><button class="btn" data-folder type="button">Open folder</button></div>
     <p class="hint">Ctrl+Shift+F12 from anywhere. It's copied, and saved in Pictures.</p>
+    <div class="pair"><button class="btn" id="freezeBtn" type="button" aria-pressed="false">Freeze for Snipping Tool</button></div>
+    <p class="hint">Ctrl+Shift+F8. Holds one frame so Windows can snip or record it.</p>
     <h2>Looks</h2>
     <div id="looks"></div>
 
@@ -165,14 +167,15 @@ let on = false;
 host?.addEventListener('message', ({ data: m }) => {
   if (m.t === 'state') {
     on = m.on; $('power').setAttribute('aria-pressed', on); view = m;
+    $('freezeBtn').textContent = m.frozen ? 'Unfreeze' : 'Freeze for Snipping Tool'; $('freezeBtn').setAttribute('aria-pressed', !!m.frozen);
     $('wholeBtn').disabled = !m.area; $('areaBtn').textContent = m.area ? 'Change area' : 'Pick an area';
     $('sizeOut').textContent = `${Math.ceil(m.w / px).toLocaleString()} × ${Math.ceil(m.h / px / 2).toLocaleString()} characters`;
-    $('stats').textContent = on ? 'Starting…' : 'Off. Ctrl+Shift+F9 switches it from anywhere.';
+    $('stats').textContent = m.frozen ? 'Frozen. Ctrl+Shift+F8 carries on.' : on ? 'Starting…' : 'Off. Ctrl+Shift+F9 switches it from anywhere.';
   } else if (m.t === 'stats' && on) $('stats').textContent = m.fps > 5 ? `${m.fps} frames a second, ${m.lag < 1 ? 'under 1' : m.lag} ms behind your screen` + (m.content < m.fps * .8 ? `. What you're watching has ${m.content}.` : '') : 'Nothing is moving, so it is resting';
   else if (m.t === 'snip') gotSnip(m.img);
 });
 $('power').onclick = () => send({ t: 'toggle' }); $('snipBtn').onclick = () => send({ t: 'snip' }); $('areaBtn').onclick = () => send({ t: 'area' });
-$('wholeBtn').onclick = () => send({ t: 'whole' }); $('shotBtn').onclick = () => send({ t: 'shot' });
+$('wholeBtn').onclick = () => send({ t: 'whole' }); $('freezeBtn').onclick = () => send({ t: 'freeze' }); $('shotBtn').onclick = () => send({ t: 'shot' });
 for (const b of document.querySelectorAll('[data-folder]')) b.onclick = () => send({ t: 'folder' }); $('copyBtn').onclick = () => send({ t: 'copy', text, label });
 $('reset').onclick = () => { for (const [id, , , , v] of SLIDERS) $(id).value = v; $('dither').value = '0'; $('invert').checked = false; $('instant').checked = true; push(); makeArt(); };
 document.addEventListener('input', e => { if (e.target.id === 'size') px = sizesFor()[e.target.value]; else if (e.target.name === 'style') setSize(px); push(); if (!$('snip').hidden) makeArt(); });
