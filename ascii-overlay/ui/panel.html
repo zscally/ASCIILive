@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASCII overlay</title>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<main id="panel">
+  <header>
+    <button id="power" type="button" aria-pressed="false"><span>Live ASCII</span><i></i></button>
+    <div id="stats">Off. Ctrl+Shift+F9 switches it from anywhere.</div>
+    <div id="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" id="tabLive">Live screen</button><button type="button" role="tab" aria-selected="false" id="tabSnip">Snip to chat</button></div>
+  </header>
+
+  <section id="live">
+    <h2>Looks</h2>
+    <div id="looks"></div>
+
+    <h2>Characters</h2>
+    <div class="chips" id="styles" role="radiogroup" aria-label="Characters"></div>
+    <label class="field" id="customWrap" hidden><b>Your characters</b>
+      <input type="text" id="custom" value="@#*+-." autocomplete="off" spellcheck="false">
+      <span class="hint" style="display:block">Any order. They are sorted from heavy to light for you.</span></label>
+
+    <label class="field"><b>Resolution <output id="sizeOut"></output></b>
+      <input type="range" id="size" min="0" max="1" step="1"></label>
+    <div class="ends"><span>Bigger characters</span><span>More characters</span></div>
+    <label class="field"><b>Text clarity <output id="clarityOut"></output></b>
+      <input type="range" id="clarity" min="0" max="1" step="0.05" value="1"></label>
+    <div class="ends"><span>Pure ASCII</span><span>Easy to read</span></div>
+
+    <div class="two">
+      <label class="field"><b>See through <output id="seeOut"></output></b>
+        <input type="range" id="see" min="0" max="0.9" step="0.05" value="0"></label>
+      <label class="field"><b>Clear spot at mouse <output id="lensOut"></output></b>
+        <input type="range" id="lens" min="0" max="400" step="20" value="0"></label>
+    </div>
+
+    <h2>Colour</h2>
+    <div class="chips" id="colours" role="radiogroup" aria-label="Colour"></div>
+
+    <h2>Where</h2>
+    <div class="pair" style="margin-top:0"><button class="btn" id="wholeBtn" type="button" disabled>Whole screen</button><button class="btn" id="areaBtn" type="button">Pick an area</button><button class="btn" id="saveBtn" type="button">Save picture</button></div>
+
+    <details id="tune"><summary>Fine tuning</summary>
+      <div class="two" id="sliders"></div>
+      <div class="two"><label class="field"><b>Shading</b>
+        <select id="dither"><option value="0">Grain</option><option value="1">Even pattern</option><option value="2">No grain</option></select></label>
+        <div class="field" style="align-self:end"><button class="btn" id="reset" type="button" style="width:100%">Reset these</button></div></div>
+      <label class="check"><input type="checkbox" id="invert">Swap light and dark</label>
+      <label class="check"><input type="checkbox" id="instant" checked>Instant response</label>
+      <p class="hint" style="margin-top:0">Turn instant response off if you ever see a line across fast motion.</p>
+    </details>
+  </section>
+
+  <section id="snip" hidden>
+    <button class="btn" id="snipBtn" type="button">Snip part of the screen</button>
+    <p class="hint">Or press Ctrl+Shift+F10 anywhere. The art is copied, ready to paste.</p>
+    <div id="last" hidden><pre id="art"></pre><p id="count"></p></div>
+    <div class="pair" id="again" hidden><button class="btn" id="copyBtn" type="button">Copy again</button></div>
+    <h2>Where it's going</h2>
+    <div class="grid" id="plats" role="radiogroup" aria-label="Platform"></div>
+    <div class="seg" role="radiogroup" aria-label="Screen it will be read on" style="margin-top:10px">
+      <label><input type="radio" name="screen" value="pc" checked><span>Read on computer</span></label>
+      <label><input type="radio" name="screen" value="phone"><span>Read on phone</span></label>
+    </div>
+    <div class="seg" role="radiogroup" aria-label="Chat theme" style="margin-top:8px">
+      <label><input type="radio" name="theme" value="dark" checked><span>Dark chat</span></label>
+      <label><input type="radio" name="theme" value="light"><span>Light chat</span></label>
+    </div>
+    <h2>Characters</h2>
+    <div class="chips" id="snipStyles" role="radiogroup" aria-label="Snip characters"></div>
+    <p class="hint">Dots fit the most detail into a message. Fine tuning on the Live tab applies here too.</p>
+  </section>
+</main>
+<script src="engine.js"></script>
+<script src="looks.js"></script>
+<script>
+const $ = id => document.getElementById(id), host = window.chrome?.webview, send = m => host?.postMessage(m);
+const STYLES = [['braille','Dots','⣿'],['shape','Letters','Aa'],['ramp','Shaded','@%.'],['blocks','Blocks','▚'],['custom','Yours','+…']];
+const COLOURS = [['Screen','linear-gradient(90deg,#3b6fd4,#e0245e,#f2a33c)'],['White','linear-gradient(90deg,#07070a 50%,#eee 50%)'],['Green','linear-gradient(90deg,#000903 50%,#40ff73 50%)'],['Blue ink','linear-gradient(90deg,#f7e58b 50%,#1d2a78 50%)']];
+const SLIDERS = [['bright','Brightness',-1,1,0],['contrast','Contrast',-1,1,.15],['local','Local contrast',0,1,.45],['sharp','Sharpness',0,1,.4],['edges','Edge tracing',0,1,0]];
+// Widths in pixels, big to small. Dots need whole pixel pairs.
+const SIZES = [[24,20,16,12,10,8,6,4,2],[24,20,16,14,12,10,8,7,6,5,4,3]];
+const chips = (name, list, on) => list.map(([v, t, s]) => `<label><input type="radio" name="${name}" value="${v}"${v === on ? ' checked' : ''}><span><b>${s}</b>${t}</span></label>`).join('');
+$('styles').innerHTML = chips('style', STYLES, 'shape'); $('snipStyles').innerHTML = chips('snipStyle', STYLES, 'braille');
+$('colours').innerHTML = chips('colour', COLOURS.map(([t, c], i) => [String(i), t, `<u style="background:${c}"></u>`]), '0');
+$('looks').innerHTML = LOOKS.map(l => `<button type="button" id="look-${l.id}" aria-pressed="false"><img src="looks/${l.id}.png" alt=""><span>${l.name}</span></button>`).join('');
+$('plats').innerHTML = PLATFORMS.map((p, i) => `<label><input type="radio" name="plat" value="${p.id}"${i ? '' : ' checked'}><span>${p.name}<small>${p.sub}</small></span></label>`).join('');
+$('sliders').innerHTML = SLIDERS.map(([id, t, a, b, v]) => `<label class="field"><b>${t} <output id="${id}Out"></output></b><input type="range" id="${id}" min="${a}" max="${b}" step="0.05" value="${v}"></label>`).join('');
+const val = n => document.querySelector(`input[name=${n}]:checked`).value, pickRadio = (n, v) => { for (const r of document.getElementsByName(n)) if (r.value === String(v)) r.checked = true; };
+const nums = () => Object.fromEntries(SLIDERS.map(([id]) => [id, +$(id).value]));
+let px = 4, view = { w: 2560, h: 1440 };
+
+const sizesFor = () => SIZES[val('style') === 'braille' ? 0 : 1];
+function setSize(want) { // nearest size this style can draw
+  const l = sizesFor(); px = l.reduce((a, b) => Math.abs(b - want) < Math.abs(a - want) ? b : a); $('size').max = l.length - 1; $('size').value = l.indexOf(px);
+}
+const KEEP = ['custom','clarity','see','lens','dither','invert','instant', ...SLIDERS.map(s => s[0])], PICK = ['style','colour','plat','screen','theme','snipStyle'];
+try {
+  const s = JSON.parse(localStorage.overlay2);
+  for (const i of KEEP) if (s.f[i] !== undefined) $(i)[$(i).type === 'checkbox' ? 'checked' : 'value'] = s.f[i];
+  for (const n of PICK) if (s.r[n] !== undefined) pickRadio(n, s.r[n]);
+  px = s.px || 4;
+} catch {}
+setSize(px);
+
+function push() {
+  const style = STYLES.findIndex(s => s[0] === val('style')), colour = +val('colour'), n = nums(), clarity = +$('clarity').value;
+  const snipping = !$('snip').hidden; const spot = $(snipping ? 'snipStyles' : 'styles'); if (spot.nextElementSibling !== $('customWrap')) spot.after($('customWrap')); // the box follows the open tab
+  $('customWrap').hidden = val(snipping ? 'snipStyle' : 'style') !== 'custom';
+  $('sizeOut').textContent = `${Math.ceil(view.w / px).toLocaleString()} × ${Math.ceil(view.h / px / 2).toLocaleString()} characters`;
+  $('clarityOut').textContent = Math.round(clarity * 100) + '%'; $('seeOut').textContent = +$('see').value ? Math.round($('see').value * 100) + '%' : 'Off'; $('lensOut').textContent = +$('lens').value ? $('lens').value + ' px' : 'Off';
+  for (const [id] of SLIDERS) $(id + 'Out').textContent = Math.round(n[id] * 100);
+  for (const r of document.querySelectorAll('input[type=range]')) r.style.setProperty('--p', (r.value - r.min) / (r.max - r.min) * 100 + '%');
+  for (const l of LOOKS) $('look-' + l.id).setAttribute('aria-pressed', l.style === style && l.size === px && l.colour === colour && Math.abs(l.clarity - clarity) < .01);
+  send({ t: 'settings', s: { style, size: px, colour, clarity, see: +$('see').value, lens: +$('lens').value, dither: +$('dither').value, invert: $('invert').checked, custom: $('custom').value, instant: $('instant').checked, ...n } });
+  try { localStorage.overlay2 = JSON.stringify({ px, f: Object.fromEntries(KEEP.map(i => [i, $(i).type === 'checkbox' ? $(i).checked : $(i).value])), r: Object.fromEntries(PICK.map(n => [n, val(n)])) }); } catch {}
+}
+for (const l of LOOKS) $('look-' + l.id).onclick = () => { pickRadio('style', STYLES[l.style][0]); pickRadio('colour', l.colour); $('clarity').value = l.clarity; setSize(l.size); push(); };
+function tab(name) { for (const [t, s] of [['tabLive', 'live'], ['tabSnip', 'snip']]) { $(t).setAttribute('aria-selected', s === name); $(s).hidden = s !== name; } scrollTo(0, 0); push(); }
+$('tabLive').onclick = () => tab('live'); $('tabSnip').onclick = () => { tab('snip'); makeArt(); };
+
+let snip, text = '', label = '';
+function makeArt(copy) {
+  if (!snip) return;
+  const p = PLATFORMS.find(q => q.id === val('plat')), style = val('snipStyle');
+  const o = { style, theme: val('theme'), screen: val('screen'), dither: ['fs', 'bayer', 'none'][$('dither').value], invert: $('invert').checked, custom: $('custom').value, noTick: p.wrap === fence, ratio: style === 'braille' ? 1.8 : 2.2, ...nums() };
+  const { lines } = fit(snip, p, o), c = cost(p, lines), wide = Math.max(...lines.map(l => Array.from(l).length));
+  text = p.wrap(lines); label = `Copied for ${p.name}: ${c.n.toLocaleString()} characters`;
+  const [page, bubble, ink, line] = p[o.theme], st = document.documentElement.style;
+  st.setProperty('--bubble', bubble); st.setProperty('--text', ink);
+  $('last').hidden = $('again').hidden = false; $('art').textContent = lines.join('\n');
+  const fam = style === 'braille' ? DOTS : MONO, g = document.createElement('canvas').getContext('2d'); g.font = '100px ' + fam;
+  const cw = Math.min(9, (($('last').clientWidth || 400) - 24) / wide), a = $('art').style;
+  a.fontFamily = fam; a.fontSize = cw / (g.measureText(style === 'braille' ? '⣿' : 'M').width / 100) + 'px'; a.lineHeight = cw * o.ratio + 'px';
+  $('count').textContent = `${c.n.toLocaleString()}${c.limit < Infinity ? ' of ' + c.limit.toLocaleString() : ''} characters, ${wide} wide` + (!p.code && style !== 'braille' ? `. ${p.name} may shift these out of line; braille stays straight.` : '');
+  if (copy) send({ t: 'copy', text, label });
+}
+async function gotSnip(url) {
+  const im = new Image(); im.src = url; await im.decode();
+  const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0, c.width, c.height); tab('snip');
+  snip = makeSource(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height); makeArt(true);
+}
+
+let on = false;
+host?.addEventListener('message', ({ data: m }) => {
+  if (m.t === 'state') {
+    on = m.on; $('power').setAttribute('aria-pressed', on); view = m;
+    $('wholeBtn').disabled = !m.area; $('areaBtn').textContent = m.area ? 'Change area' : 'Pick an area'; $('saveBtn').disabled = !on;
+    $('sizeOut').textContent = `${Math.ceil(m.w / px).toLocaleString()} × ${Math.ceil(m.h / px / 2).toLocaleString()} characters`;
+    $('stats').textContent = on ? 'Starting…' : 'Off. Ctrl+Shift+F9 switches it from anywhere.';
+  } else if (m.t === 'stats' && on) $('stats').textContent = m.fps > 5 ? `${m.fps} frames a second, ${m.lag < 1 ? 'under 1' : m.lag} ms behind your screen` + (m.content < m.fps * .8 ? `. What you're watching has ${m.content}.` : '') : 'Nothing is moving, so it is resting';
+  else if (m.t === 'snip') gotSnip(m.img);
+});
+$('power').onclick = () => send({ t: 'toggle' }); $('snipBtn').onclick = () => send({ t: 'snip' }); $('areaBtn').onclick = () => send({ t: 'area' });
+$('wholeBtn').onclick = () => send({ t: 'whole' }); $('saveBtn').onclick = () => send({ t: 'save' }); $('copyBtn').onclick = () => send({ t: 'copy', text, label });
+$('reset').onclick = () => { for (const [id, , , , v] of SLIDERS) $(id).value = v; $('dither').value = '0'; $('invert').checked = false; $('instant').checked = true; push(); makeArt(); };
+document.addEventListener('input', e => { if (e.target.id === 'size') px = sizesFor()[e.target.value]; else if (e.target.name === 'style') setSize(px); push(); if (!$('snip').hidden) makeArt(); });
+push(); send({ t: 'ready' });
+</script>
+</body>
+</html>

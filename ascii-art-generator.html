@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASCII art generator</title>
+<style>
+/* Canary carbon-copy paper and carbon-blue ink for the tool; the stage takes the chat app's own colours. */
+:root{
+  color-scheme:light;
+  --paper:#f7e58b; --paper-lit:#fff6c4; --paper-deep:#e6cd57;
+  --ink:#1d2a78; --ink-soft:#46508f; --pink:#ffb3c4; --pink-ink:#8a0f35;
+  --page:#313338; --bubble:#2b2d31; --text:#dbdee1; --line:#3f4147;
+}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template-columns:392px minmax(0,1fr);background:var(--page);color:var(--ink);
+  font:16px/1.45 Bahnschrift,"DIN Alternate","Barlow","Segoe UI",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid #e0245e;outline-offset:2px}
+[hidden]{display:none!important}
+
+#panel{background:var(--paper);overflow-y:auto;padding:22px 22px 40px}
+h1{font-size:33px;line-height:1.05;margin:0 0 18px;font-weight:700;letter-spacing:-.01em}
+h2{font-size:19px;margin:26px 0 10px;font-weight:700;line-height:1.2}
+p{margin:0}
+.hint{font-size:14px;color:var(--ink-soft);margin-top:8px}
+
+.seg{display:flex;border:2px solid var(--ink);border-radius:6px;overflow:hidden}
+.seg label{flex:1;position:relative;text-align:center;cursor:pointer}
+.seg span{display:grid;place-items:center;min-height:42px;padding:4px 8px}
+.seg label+label span{border-left:2px solid var(--ink)}
+.seg input,.grid input{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}
+.seg input:checked+span,.grid input:checked+span{background:var(--ink);color:var(--paper-lit)}
+.seg input:focus-visible+span,.grid input:focus-visible+span{outline:3px solid #e0245e;outline-offset:-5px}
+
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.grid label{position:relative;cursor:pointer}
+.grid span{display:flex;flex-direction:column;justify-content:center;min-height:52px;padding:6px 12px;background:var(--paper-lit);border-radius:4px;line-height:1.2}
+.grid small{font-size:13px;opacity:.82}
+.grid label:hover input:not(:checked)+span{background:#fff}
+
+#drop{margin-top:10px;border:2px dashed var(--ink);border-radius:6px;padding:14px;text-align:center;background:var(--paper-lit)}
+#drop.over{background:var(--pink);border-style:solid}
+.btn{min-height:44px;padding:8px 18px;border:2px solid var(--ink);border-radius:6px;background:transparent;cursor:pointer;font-weight:600}
+.btn:hover{background:var(--paper-lit)}
+.btn:active{transform:translateY(1px)}
+textarea,select,input[type=text]{width:100%;border:2px solid var(--ink);border-radius:6px;background:var(--paper-lit);padding:9px 11px;min-height:44px}
+textarea{resize:vertical;margin-top:10px;display:block}
+.field{display:block;margin-top:12px}
+.field>b{display:flex;justify-content:space-between;font-weight:500;margin-bottom:4px}
+output{font-variant-numeric:tabular-nums}
+input:disabled,select:disabled{opacity:.45;cursor:not-allowed}
+input[type=range]{width:100%;height:28px;margin:0;accent-color:var(--ink);cursor:pointer;display:block}
+.check{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}
+.check input{width:20px;height:20px;accent-color:var(--ink);margin:0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:26px}
+.row h2{margin:0}
+
+#stage{background:var(--page);color:var(--text);display:grid;grid-template-rows:minmax(0,1fr) auto;height:100%;overflow:hidden}
+#view{display:grid;place-items:center;overflow:auto;padding:26px}
+#bubble{background:var(--bubble);border-radius:8px;padding:14px;max-width:100%}
+#art{margin:0;white-space:pre;overflow:visible;font-kerning:none;font-variant-ligatures:none;tab-size:1}
+#bar{border-top:1px solid var(--line);background:var(--bubble);padding:14px 26px 16px}
+#meter{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-bottom:10px}
+#fill{height:100%;width:0;background:var(--paper)}
+.over #fill{background:var(--pink)}
+#foot{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+#count{flex:1 1 230px;font-variant-numeric:tabular-nums}
+#count b{font-size:20px}
+#stage .btn{border-color:currentColor}
+#stage .btn:hover{background:var(--line)}
+#stage #copy{background:var(--paper);border-color:var(--paper);color:var(--ink)}
+#stage #copy:hover{background:var(--paper-lit)}
+#note{margin-top:10px;font-size:14px;max-width:78ch}
+#warn{margin-top:10px;background:var(--pink);color:var(--pink-ink);border-radius:6px;padding:9px 12px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+#warn span{flex:1 1 240px}
+#stage #warn .btn:hover{background:#fff}
+
+@media(max-width:820px){
+  html,body{height:auto}
+  body{display:flex;flex-direction:column}
+  #stage{order:-1;position:sticky;top:0;z-index:2;flex:none;height:50vh;height:50svh}
+  #view{padding:14px}
+  #bar{padding:10px 16px}
+  #saveTxt,#savePng,#copy{padding:8px 12px;flex:1 1 auto}
+  #note{display:none}
+  #panel{padding:20px 16px 40px}
+}
+</style>
+</head>
+<body>
+<main id="panel">
+  <h1>ASCII art generator</h1>
+
+  <div class="seg" role="radiogroup" aria-label="Start from">
+    <label><input type="radio" name="src" value="image" checked><span>Picture</span></label>
+    <label><input type="radio" name="src" value="text"><span>Words</span></label>
+  </div>
+  <div id="imageIn">
+    <div id="drop">
+      <button class="btn" id="pick" type="button">Choose a picture</button>
+      <p class="hint" id="fileMsg">Or drop one anywhere, or paste it. Showing a sample for now.</p>
+      <input type="file" id="file" accept="image/*" hidden>
+    </div>
+    <p class="hint">Pictures stay on this device.</p>
+  </div>
+  <div id="textIn" hidden>
+    <textarea id="words" rows="2" aria-label="Words to draw">HELLO</textarea>
+    <label class="field"><b>Lettering</b>
+      <select id="face">
+        <option value="900 F Impact,'Arial Narrow',sans-serif">Heavy poster</option>
+        <option value="900 F 'Arial Black',Arial,sans-serif">Wide block</option>
+        <option value="700 F Georgia,serif">Bold serif</option>
+        <option value="400 F 'Brush Script MT','Segoe Script',cursive">Brush script</option>
+        <option value="700 F 'Courier New',monospace">Typewriter</option>
+      </select></label>
+    <label class="check"><input type="checkbox" id="outline">Outline only</label>
+  </div>
+
+  <h2>Where it's going</h2>
+  <div class="grid" id="plats" role="radiogroup" aria-label="Platform"></div>
+  <div class="seg" role="radiogroup" aria-label="Screen it will be read on" style="margin-top:10px">
+    <label><input type="radio" name="screen" value="pc" checked><span>Read on computer</span></label>
+    <label><input type="radio" name="screen" value="phone"><span>Read on phone</span></label>
+  </div>
+  <div class="seg" role="radiogroup" aria-label="Chat theme" style="margin-top:8px">
+    <label><input type="radio" name="theme" value="dark" checked><span>Dark chat</span></label>
+    <label><input type="radio" name="theme" value="light"><span>Light chat</span></label>
+  </div>
+
+  <h2>Characters</h2>
+  <div class="grid" id="styles" role="radiogroup" aria-label="Character style"></div>
+  <label class="field" id="customWrap" hidden><b>Your characters</b>
+    <input type="text" id="custom" value="@#*+-." autocomplete="off" spellcheck="false">
+    <span class="hint" style="display:block">Any order. They are sorted from heavy to light for you.</span></label>
+
+  <h2>Size</h2>
+  <label class="check"><input type="checkbox" id="auto" checked>Largest that fits the limit</label>
+  <label class="field" style="margin-top:0"><b>Width <output id="widthOut"></output></b>
+    <input type="range" id="width" min="8" max="300" value="60"></label>
+  <label class="field"><b>Height correction <output id="ratioOut"></output></b>
+    <input type="range" id="ratio" min="1.4" max="2.8" step="0.05" value="1.8"></label>
+  <p class="hint">If it arrives looking tall or squashed, nudge this. Up makes it shorter.</p>
+
+  <div class="row"><h2>Detail</h2><button class="btn" id="reset" type="button">Reset detail</button></div>
+  <div id="sliders"></div>
+  <label class="field"><b>Shading</b>
+    <select id="dither">
+      <option value="fs">Smooth grain</option>
+      <option value="atk">Crisp grain</option>
+      <option value="bayer">Even pattern</option>
+      <option value="none">No grain</option>
+    </select></label>
+  <label class="check"><input type="checkbox" id="invert">Swap light and dark</label>
+</main>
+
+<section id="stage" aria-label="Preview">
+  <div id="view"><div id="bubble"><pre id="art" role="img" aria-label="Character art preview"></pre></div></div>
+  <div id="bar">
+    <div id="meter"><div id="fill"></div></div>
+    <div id="foot">
+      <div id="count" aria-live="polite"></div>
+      <button class="btn" id="saveTxt" type="button">Save text</button>
+      <button class="btn" id="savePng" type="button">Save PNG</button>
+      <button class="btn" id="copy" type="button">Copy</button>
+    </div>
+    <div id="warn" role="status" hidden><span></span><button class="btn" type="button" id="useBraille">Use braille</button></div>
+    <p id="note"></p>
+  </div>
+</section>
+
+<script>
+/* ---------- Engine: no page access except a scratch canvas for measuring glyphs ---------- */
+const MONO = 'Consolas,Menlo,"DejaVu Sans Mono","Courier New",monospace';
+const DOTS = '"Segoe UI Symbol","Apple Symbols","Noto Sans Symbols 2","DejaVu Sans",' + MONO;
+const BLANK = '⠀';
+// Classic 70-step shading ramp, heavy to light. The backtick is swapped for "=" because it would end a code block.
+const RAMP70 = '$@B%8&WM#*oahkbdpqwmZO0QLCJUYXzcvunxrjft/\\|()1{}[]?-_+=~<>i!lI;:,"^\'. ';
+const clamp = v => v < 0 ? 0 : v > 1 ? 1 : v;
+
+// Running sums let any rectangle be averaged exactly, so fine lines survive shrinking.
+function makeSource(data, w, h, isText) {
+  const S = new Float64Array((w + 1) * (h + 1)), A = new Float64Array((w + 1) * (h + 1));
+  const hist = new Float64Array(256); let total = 0;
+  for (let y = 0; y < h; y++) {
+    let rs = 0, ra = 0;
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4, a = data[i + 3] / 255;
+      const l = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
+      rs += l * a; ra += a; hist[Math.round(l * 255)] += a; total += a;
+      const k = (y + 1) * (w + 1) + x + 1;
+      S[k] = S[k - w - 1] + rs; A[k] = A[k - w - 1] + ra;
+    }
+  }
+  const pct = p => { let c = 0; for (let i = 0; i < 256; i++) { c += hist[i]; if (c >= total * p) return i / 255; } return 1; };
+  let lo = pct(.01), hi = pct(.99);
+  if (hi - lo < .04) { lo = 0; hi = 1; }
+  return { w, h, S, A, lo, hi, isText };
+}
+
+function sample(src, gw, gh) {
+  const L = new Float32Array(gw * gh), A = new Float32Array(gw * gh), W = src.w + 1;
+  // Bilinear lookup in the running sums handles edges that fall between pixels.
+  const at = (T, x, y) => {
+    const x0 = Math.min(x | 0, src.w - 1), y0 = Math.min(y | 0, src.h - 1), fx = x - x0, fy = y - y0, i = y0 * W + x0;
+    return (T[i] * (1 - fx) + T[i + 1] * fx) * (1 - fy) + (T[i + W] * (1 - fx) + T[i + W + 1] * fx) * fy;
+  };
+  const sx = src.w / gw, sy = src.h / gh, area = sx * sy;
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const a = x * sx, b = y * sy, c = a + sx, d = b + sy, i = y * gw + x;
+    const al = at(src.A, c, d) - at(src.A, a, d) - at(src.A, c, b) + at(src.A, a, b);
+    const s = at(src.S, c, d) - at(src.S, a, d) - at(src.S, c, b) + at(src.S, a, b);
+    A[i] = clamp(al / area); L[i] = al > 1e-6 ? s / al : 0;
+  }
+  return { L, A };
+}
+
+function blur(src, w, h, r) {
+  let a = src;
+  for (const [n, m, step, jump] of [[w, h, 1, w], [h, w, w, 1]]) {
+    const out = new Float32Array(a.length);
+    for (let j = 0; j < m; j++) {
+      const o = j * jump; let sum = 0, cnt = 0;
+      for (let i = 0; i < Math.min(r, n); i++) { sum += a[o + i * step]; cnt++; }
+      for (let i = 0; i < n; i++) {
+        if (i + r < n) { sum += a[o + (i + r) * step]; cnt++; }
+        if (i - r - 1 >= 0) { sum -= a[o + (i - r - 1) * step]; cnt--; }
+        out[o + i * step] = sum / cnt;
+      }
+    }
+    a = out;
+  }
+  return a;
+}
+
+// Returns how much "ink" (lit character) each sample should get, 0 to 1.
+function inkMap(src, gw, gh, o) {
+  const { L, A } = sample(src, gw, gh), n = L.length;
+  if (src.isText) { if (o.invert) for (let i = 0; i < n; i++) A[i] = 1 - A[i]; return A; }
+  const span = src.hi - src.lo;
+  for (let i = 0; i < n; i++) L[i] = clamp((L[i] - src.lo) / span);
+  if (o.local) { const b = blur(L, gw, gh, Math.max(2, Math.round(gw / 10))); for (let i = 0; i < n; i++) L[i] += o.local * 1.4 * (L[i] - b[i]); }
+  if (o.sharp) { const b = blur(L, gw, gh, 1); for (let i = 0; i < n; i++) L[i] += o.sharp * 2.5 * (L[i] - b[i]); }
+  const lit = (o.theme === 'dark') !== !!o.invert, c = 2 ** (o.contrast * 1.6);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const v = clamp((L[i] - .5) * c + .5 + o.bright * .5);
+    out[i] = Math.pow(lit ? v : 1 - v, 1.25);
+  }
+  if (o.edges) for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const p = (dx, dy) => clamp(L[Math.min(gh - 1, Math.max(0, y + dy)) * gw + Math.min(gw - 1, Math.max(0, x + dx))]);
+    const gx = p(1,-1) + 2*p(1,0) + p(1,1) - p(-1,-1) - 2*p(-1,0) - p(-1,1);
+    const gy = p(-1,1) + 2*p(0,1) + p(1,1) - p(-1,-1) - 2*p(0,-1) - p(1,-1);
+    const e = clamp(Math.hypot(gx, gy) * .75 - .12), i = y * gw + x;
+    out[i] = out[i] * (1 - o.edges) + e * o.edges;
+  }
+  for (let i = 0; i < n; i++) out[i] *= A[i];
+  return out;
+}
+
+const BAYER = [0,32,8,40,2,34,10,42,48,16,56,24,50,18,58,26,12,44,4,36,14,46,6,38,60,28,52,20,62,30,54,22,3,35,11,43,1,33,9,41,51,19,59,27,49,17,57,25,15,47,7,39,13,45,5,37,63,31,55,23,61,29,53,21];
+const KERNELS = {
+  fs: [[1,0,7/16],[-1,1,3/16],[0,1,5/16],[1,1,1/16]],
+  atk: [[1,0,1/8],[2,0,1/8],[-1,1,1/8],[0,1,1/8],[1,1,1/8],[0,2,1/8]]
+};
+function toBits(ink, w, h, mode) {
+  const v = Float32Array.from(ink, t => t < .035 ? 0 : t > .97 ? 1 : t), k = KERNELS[mode];
+  for (let y = 0; y < h; y++) {
+    const back = k && (y & 1), dir = back ? -1 : 1; // alternate direction to avoid worm trails
+    for (let n = 0; n < w; n++) {
+      const x = back ? w - 1 - n : n, i = y * w + x, old = v[i];
+      const on = mode === 'bayer' ? (old > (BAYER[(y & 7) * 8 + (x & 7)] + .5) / 64 ? 1 : 0) : (old >= .5 ? 1 : 0);
+      v[i] = on;
+      if (k) for (const [dx, dy, f] of k) {
+        const X = x + dx * dir, Y = y + dy;
+        if (X >= 0 && X < w && Y < h) v[Y * w + X] += (old - on) * f;
+      }
+    }
+  }
+  return v;
+}
+
+/* Glyph measuring: each character becomes a 4x8 map of where its ink sits. */
+const CX = 4, CY = 8, SUB = CX * CY;
+function measure(chars) {
+  const c = document.createElement('canvas'), W = 32, H = 64; c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.font = '52px ' + MONO; const f = 52 * W / g.measureText('M').width;
+  g.font = Math.min(f, 58) + 'px ' + MONO; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillStyle = '#000';
+  return chars.map(ch => {
+    g.clearRect(0, 0, W, H); g.fillText(ch, W / 2, H * .74);
+    const d = g.getImageData(0, 0, W, H).data, m = new Float32Array(SUB); let mean = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) m[(y >> 3) * CX + (x >> 3)] += d[(y * W + x) * 4 + 3] / 255 / 64;
+    for (const q of m) mean += q / SUB;
+    return { ch, m, mean };
+  });
+}
+let asciiSet;
+function getAscii() {
+  if (asciiSet) return asciiSet;
+  const chars = []; for (let i = 32; i < 127; i++) if (i !== 96) chars.push(String.fromCharCode(i));
+  const set = measure(chars), top = Math.max(...set.map(s => s.mean));
+  for (const s of set) { s.mean /= top; for (let i = 0; i < SUB; i++) s.m[i] = Math.min(1.15, s.m[i] / top * .8);
+    const avg = s.m.reduce((a, b) => a + b) / SUB; s.rough = s.m.reduce((a, b) => a + (b - avg) ** 2, 0); }
+  return asciiSet = set;
+}
+const BLOCKS = [[' ',()=>0],['░',()=>.25],['▒',()=>.5],['▓',()=>.75],['█',()=>1],
+  ['▀',(x,y)=>+(y<CY/2)],['▄',(x,y)=>+(y>=CY/2)],['▌',(x)=>+(x<CX/2)],['▐',(x)=>+(x>=CX/2)]]
+  .map(([ch, fn]) => { const m = new Float32Array(SUB); let mean = 0;
+    for (let i = 0; i < SUB; i++) { m[i] = fn(i % CX, i / CX | 0); mean += m[i] / SUB; } return { ch, m, mean }; });
+
+const splitChars = s => [...new Set(typeof Intl !== 'undefined' && Intl.Segmenter
+  ? Array.from(new Intl.Segmenter().segment(s), q => q.segment) : Array.from(s))];
+const rampCache = {};
+function customRamp(s, noTick) {
+  const key = s + noTick;
+  if (rampCache[key]) return rampCache[key];
+  const list = splitChars(s).filter(c => c.trim() && !(noTick && c === '`'));
+  const set = measure(list.length ? list : ['#']).sort((a, b) => a.mean - b.mean).map(q => q.ch);
+  return rampCache[key] = [' ', ...set];
+}
+
+function render(src, cols, o) {
+  const rows = Math.max(1, Math.round(cols * src.h / src.w / o.ratio)), lines = [];
+  if (o.style === 'braille') {
+    const w = cols * 2, h = rows * 4, b = toBits(inkMap(src, w, h, o), w, h, src.isText ? 'none' : o.dither);
+    for (let r = 0; r < rows; r++) {
+      let s = '';
+      for (let c = 0; c < cols; c++) {
+        const i = r * 4 * w + c * 2;
+        s += String.fromCharCode(0x2800 | b[i] | b[i+w] << 1 | b[i+2*w] << 2 | b[i+1] << 3 | b[i+w+1] << 4 | b[i+2*w+1] << 5 | b[i+3*w] << 6 | b[i+3*w+1] << 7);
+      }
+      lines.push(s);
+    }
+  } else {
+    const shape = o.style === 'shape' || o.style === 'blocks';
+    const kx = shape ? CX : 1, ky = shape ? CY : 1, w = cols * kx, ink = inkMap(src, w, rows * ky, o);
+    const set = o.style === 'shape' ? getAscii() : BLOCKS;
+    const ramp = o.style === 'ramp' ? [...RAMP70].reverse() : customRamp(o.custom, o.noTick);
+    const err = new Float32Array((cols + 2) * (rows + 1)), t = new Float32Array(SUB), keep = o.dither === 'none' || src.isText ? 0 : shape ? .6 : .85;
+    for (let r = 0; r < rows; r++) {
+      let s = '';
+      for (let c = 0; c < cols; c++) {
+        const e = err[r * (cols + 2) + c + 1]; let left;
+        if (shape) {
+          let mean = 0;
+          for (let y = 0; y < CY; y++) for (let x = 0; x < CX; x++) { const v = ink[(r * CY + y) * w + c * CX + x]; t[y * CX + x] = v + e; mean += v / SUB; }
+          if (mean < .02) { s += ' '; continue; }
+          let dev = 0; for (let i = 0; i < SUB; i++) dev += (t[i] - mean - e) ** 2;
+          const flat = 1 - clamp(Math.sqrt(dev / SUB) * 5); // flat areas avoid | and _, which read as false edges
+          mean += e;
+          let best = null, bd = Infinity;
+          for (const g of set) {
+            const dm = mean - g.mean; let d = dm * dm * SUB * 2 + (g.rough || 0) * flat * 1.5;
+            for (let i = 0; i < SUB && d < bd; i++) { const q = t[i] - g.m[i]; d += q * q; }
+            if (d < bd) { bd = d; best = g; }
+          }
+          s += best.ch; left = mean - best.mean;
+        } else {
+          const v = ink[r * w + c];
+          if (v < .02) { s += ' '; continue; }
+          const k = Math.round(clamp(v + e) * (ramp.length - 1));
+          s += ramp[k]; left = v + e - k / (ramp.length - 1);
+        }
+        left = Math.max(-.5, Math.min(.5, left)) * keep;
+        const i = r * (cols + 2) + c + 1;
+        err[i + 1] += left * 7 / 16; err[i + cols + 1] += left * 3 / 16; err[i + cols + 2] += left * 5 / 16; err[i + cols + 3] += left / 16;
+      }
+      lines.push(s);
+    }
+  }
+  // Blank edges cost characters and show nothing, so drop them and spend the room on size.
+  const blank = o.style === 'braille' ? /⠀+$/ : / +$/;
+  const out = lines.map(l => l.replace(blank, ''));
+  while (out.length > 1 && !out[0]) out.shift();
+  while (out.length > 1 && !out[out.length - 1]) out.pop();
+  return out.map(l => l || (o.style === 'braille' ? BLANK : ''));
+}
+
+/* ---------- Platforms ---------- */
+const fence = L => '```\n' + L.join('\n') + '\n```';
+const plain = L => L.join('\n');
+const GSM = /^[\n\r @£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ!"#¤%&'()*+,\-.\/0-9:;<=>?¡A-ZÄÖÑÜ§¿a-zäöñüà^{}\\[~\]|€]*$/;
+const weightX = s => { let n = 0; for (const c of s) { const p = c.codePointAt(0); n += p <= 4351 || (p >= 8192 && p <= 8205) || (p >= 8208 && p <= 8223) || (p >= 8242 && p <= 8247) ? 1 : 2; } return n; };
+const len = s => s.length;
+// Braille usually falls back to a wider font than letters, so fewer fit on a line.
+const safe = (p, o) => Math.round(p[o.screen] * (o.style === 'braille' ? .78 : 1));
+// pc / phone: roughly how many characters fit on one line before the app wraps it.
+const PLATFORMS = [
+  { id:'discord', name:'Discord', sub:'2,000 characters', limit:2000, pc:112, phone:38, wrap:fence, code:true,
+    dark:['#313338','#2b2d31','#dbdee1','#45474e'], light:['#ffffff','#f2f3f5','#2e3338','#d3d6db'], note:'Sent as a code block, so paste it exactly as copied.' },
+  { id:'nitro', name:'Discord Nitro', sub:'4,000 characters', limit:4000, pc:112, phone:38, wrap:fence, code:true,
+    dark:['#313338','#2b2d31','#dbdee1','#45474e'], light:['#ffffff','#f2f3f5','#2e3338','#d3d6db'], note:'Needs Nitro on the account that sends it. Sent as a code block, so paste it exactly as copied.' },
+  { id:'whatsapp', name:'WhatsApp', sub:'Narrow bubbles', limit:65536, pc:62, phone:30, wrap:fence, code:true,
+    dark:['#0b141a','#005c4b','#e9edef','#1f7a68'], light:['#efeae2','#d9fdd3','#111b21','#a9d6a1'], note:'Long messages fold behind "Read more". Bubble width sets the size here, not the character limit.' },
+  { id:'telegram', name:'Telegram', sub:'4,096 characters', limit:4096, pc:56, phone:32, wrap:fence, code:true,
+    dark:['#0e1621','#2b5278','#f5f5f5','#4a739b'], light:['#cfdfc5','#ffffff','#000000','#c5cfd8'], note:'Sent as a code block. Telegram hides the backticks once you send it.' },
+  { id:'slack', name:'Slack', sub:'4,000 to be safe', limit:4000, pc:90, phone:36, wrap:fence, code:true,
+    dark:['#1a1d21','#222529','#d1d2d3','#43474d'], light:['#ffffff','#f8f8f8','#1d1c1d','#d5d5d5'], note:'If Slack still shows the backticks after pasting, use its "Apply formatting" command.' },
+  { id:'reddit', name:'Reddit comment', sub:'10,000 characters', limit:10000, pc:84, phone:40, wrap:L => L.map(l => '    ' + l).join('\n'), code:true,
+    dark:['#0e1113','#181c1f','#d7dadc','#3a4247'], light:['#ffffff','#f6f8f9','#1c1c1c','#d3dade'], note:'Switch the comment box to the Markdown editor before pasting.' },
+  { id:'instagram', name:'Instagram DM', sub:'1,000 characters', limit:1000, pc:34, phone:24, wrap:plain,
+    dark:['#000000','#3797f0','#ffffff','#75b8f5'], light:['#ffffff','#efefef','#000000','#cccccc'], note:'Instagram has no code blocks. Braille stays lined up because every braille character is the same width.' },
+  { id:'x', name:'X post', sub:'280, braille counts double', limit:280, pc:40, phone:26, wrap:plain, count:weightX,
+    dark:['#000000','#16181c','#e7e9ea','#3a3e42'], light:['#ffffff','#f7f9f9','#0f1419','#cfd9de'], note:'X counts braille and block characters as two each, so a post holds about 130 of them.' },
+  { id:'xp', name:'X Premium', sub:'25,000 characters', limit:25000, pc:40, phone:26, wrap:plain, count:weightX,
+    dark:['#000000','#16181c','#e7e9ea','#3a3e42'], light:['#ffffff','#f7f9f9','#0f1419','#cfd9de'], note:'Long posts need a Premium account. The width of a post sets the size here.' },
+  { id:'sms', name:'Text message', sub:'Up to 10 joined texts', limit:670, pc:24, phone:20, wrap:plain, sms:true,
+    dark:['#000000','#2b6fe0','#ffffff','#6b9bec'], light:['#ffffff','#e5e5ea','#000000','#c2c2c8'], note:'Your carrier may charge for each joined text.' },
+  { id:'plain', name:'Plain text', sub:'No limit', limit:Infinity, pc:180, phone:60, wrap:plain, code:true,
+    dark:['#17181c','#202126','#ececec','#44464f'], light:['#ffffff','#f4f4f4','#111111','#cfcfcf'], note:'For files, READMEs and code comments. View it in a fixed-width font.' }
+];
+function cost(p, lines) {
+  const s = p.wrap(lines);
+  if (p.sms) { const g = GSM.test(s); return { n: s.length + (g ? (s.match(/[\^{}\\[~\]|€]/g) || []).length : 0), limit: g ? 1530 : 670 }; }
+  return { n: (p.count || len)(s), limit: p.limit };
+}
+function fit(src, p, o) {
+  const ok = w => { const L = render(src, w, o), c = cost(p, L); return c.n <= c.limit ? L : null; };
+  let lo = 4, hi = safe(p, o), best = ok(hi);
+  if (best) return { w: hi, lines: best };
+  while (hi - lo > 1) { const m = lo + hi >> 1, L = ok(m); if (L) { lo = m; best = L; } else hi = m; }
+  for (let w = lo + 1; w <= Math.min(lo + 3, safe(p, o)); w++) { const L = ok(w); if (L) { lo = w; best = L; } }
+  return { w: lo, lines: best || render(src, lo, o) };
+}
+</script>
+
+<script>
+/* ---------- Page ---------- */
+const $ = id => document.getElementById(id);
+const STYLES = [['braille','Braille','Most detail'],['shape','Shaped ASCII','Letters follow edges'],['ramp','Shaded ASCII','70 classic steps'],['blocks','Blocks','Bold and chunky'],['custom','Your own','Pick the characters']];
+const SLIDERS = [['bright','Brightness',-1,1,0],['contrast','Contrast',-1,1,.15],['local','Local contrast',0,1,.45],['sharp','Sharpness',0,1,.4],['edges','Edge tracing',0,1,0]];
+const radios = (name, list, on) => list.map(([v, t, s]) => `<label><input type="radio" name="${name}" value="${v}"${v === on ? ' checked' : ''}><span>${t}<small>${s}</small></span></label>`).join('');
+$('plats').innerHTML = radios('plat', PLATFORMS.map(p => [p.id, p.name, p.sub]), 'discord');
+$('styles').innerHTML = radios('style', STYLES, 'braille');
+$('sliders').innerHTML = SLIDERS.map(([id, t, a, b, v]) => `<label class="field"><b>${t} <output id="${id}Out"></output></b><input type="range" id="${id}" min="${a}" max="${b}" step="0.05" value="${v}"></label>`).join('');
+
+const val = n => document.querySelector(`input[name=${n}]:checked`).value;
+let picture, own, words, current;
+const RATIO = () => val('style') === 'braille' ? 1.8 : 2.2;
+
+function sampleEye(theme) {
+  const line = theme === 'dark' ? 205 : 25;
+  const c = document.createElement('canvas'); c.width = 1000; c.height = 640;
+  const g = c.getContext('2d', { willReadFrequently: true }); let seed = 7; const R = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const grey = v => `rgb(${v},${v},${v})`;
+  let s; g.lineCap = 'round';
+  for (let i = 0; i < 260; i++) { const t = i / 260, x = 130 + t * 740, y = 150 - Math.sin(t * 2.6 + .25) * 95 + R() * 46; g.strokeStyle = grey(line + R() * 30 | 0); g.lineWidth = 2 + R() * 3; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 24, y - 24, x + 62 + R() * 20, y - 22 + t * 34); g.stroke(); }
+  g.strokeStyle = grey(line); g.lineWidth = 7; g.beginPath(); g.moveTo(110, 350); g.bezierCurveTo(270, 130, 690, 110, 905, 335); g.stroke();
+  const lid = () => { g.beginPath(); g.moveTo(90, 400); g.bezierCurveTo(270, 170, 690, 160, 920, 372); g.bezierCurveTo(740, 560, 290, 580, 90, 400); g.closePath(); };
+  g.save(); lid(); g.clip();
+  s = g.createRadialGradient(500, 370, 100, 500, 370, 430); s.addColorStop(0, grey(250)); s.addColorStop(.7, grey(205)); s.addColorStop(1, grey(95)); g.fillStyle = s; g.fillRect(0, 0, 1000, 640);
+  const X = 505, Y = 352, I = 158;
+  s = g.createRadialGradient(X, Y, 50, X, Y, I); s.addColorStop(0, grey(70)); s.addColorStop(.55, grey(120)); s.addColorStop(.88, grey(85)); s.addColorStop(1, grey(8)); g.fillStyle = s; g.beginPath(); g.arc(X, Y, I, 0, 7); g.fill();
+  for (let i = 0; i < 300; i++) { const a = i / 300 * Math.PI * 2 + R() * .02, r0 = 62 + R() * 18, r1 = 100 + R() * 46; g.strokeStyle = grey(R() < .55 ? 170 + R() * 85 | 0 : 15 + R() * 35 | 0); g.lineWidth = 1 + R() * 3.4; g.beginPath(); g.moveTo(X + Math.cos(a) * r0, Y + Math.sin(a) * r0); g.lineTo(X + Math.cos(a + .03) * r1, Y + Math.sin(a + .03) * r1); g.stroke(); }
+  g.fillStyle = '#000'; g.beginPath(); g.arc(X, Y, 64, 0, 7); g.fill();
+  s = g.createLinearGradient(0, 190, 0, 330); s.addColorStop(0, 'rgba(0,0,0,.85)'); s.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = s; g.fillRect(0, 0, 1000, 340);
+  g.fillStyle = '#fff'; g.beginPath(); g.ellipse(X - 52, Y - 54, 30, 24, -.5, 0, 7); g.fill(); g.beginPath(); g.arc(X + 56, Y + 62, 11, 0, 7); g.fill();
+  g.restore();
+  const bez = (t, a, b, c2, d) => { const u = 1 - t; return u*u*u*a + 3*u*u*t*b + 3*u*t*t*c2 + t*t*t*d; };
+  g.strokeStyle = grey(line); g.lineWidth = 12; g.beginPath(); g.moveTo(90, 400); g.bezierCurveTo(270, 170, 690, 160, 920, 372); g.stroke();
+  for (let i = 0; i < 62; i++) { const t = .05 + i / 62 * .94, x = bez(t, 90, 270, 690, 920), y = bez(t, 400, 170, 160, 372), q = (t - .42) * 130, l = 50 + R() * 34; g.lineWidth = 3 + R() * 3; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + q * .3, y - l * .45, x + q, y - l); g.stroke(); }
+  for (let i = 0; i < 40; i++) { const t = .12 + i / 40 * .8, x = bez(t, 90, 290, 740, 920), y = bez(t, 400, 580, 560, 372), q = (t - .45) * 60; g.lineWidth = 2 + R() * 1.5; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + q * .2, y + 14, x + q, y + 24 + R() * 14); g.stroke(); }
+  return makeSource(g.getImageData(0, 0, 1000, 640).data, 1000, 640);
+}
+
+function wordSource() {
+  const lines = ($('words').value.trim() || 'HELLO').split('\n').map(l => l.trim()), c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+  const font = z => $('face').value.replace('F', z + 'px');
+  const space = z => { if ('letterSpacing' in g) g.letterSpacing = z * .05 + 'px'; };
+  g.font = font(200); space(200);
+  const widest = Math.max(...lines.map(l => g.measureText(l).width), 1), z = Math.max(12, Math.min(300, 200 * 1800 / widest)), lh = z * 1.08;
+  c.width = Math.ceil(widest * z / 200 + z); c.height = Math.ceil(lh * lines.length + z);
+  g.font = font(z); space(z); g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = z * .045;
+  lines.forEach((l, i) => g[$('outline').checked ? 'strokeText' : 'fillText'](l, c.width / 2, z / 2 + lh * (i + .5)));
+  const d = g.getImageData(0, 0, c.width, c.height).data; let x0 = c.width, x1 = -1, y0 = c.height, y1 = -1;
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) { x0 = y0 = 0; x1 = y1 = 9; }
+  const w = x1 - x0 + 1, h = y1 - y0 + 1;
+  return makeSource(g.getImageData(x0, y0, w, h).data, w, h, true);
+}
+
+async function loadFile(f) {
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  try {
+    const im = new Image(); im.src = url; await im.decode();
+    const iw = im.naturalWidth || 800, ih = im.naturalHeight || 800, k = Math.min(1, 1600 / Math.max(iw, ih));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(iw * k)); c.height = Math.max(1, Math.round(ih * k));
+    const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height);
+    picture = own = makeSource(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+    $('fileMsg').textContent = f.name || 'Pasted picture';
+    document.querySelector('input[name=src][value=image]').checked = true;
+    update();
+  } catch { $('fileMsg').textContent = 'That file did not open as a picture. Try a JPG, PNG or WebP.'; }
+  finally { URL.revokeObjectURL(url); }
+}
+
+const options = p => ({
+  style: val('style'), theme: val('theme'), screen: val('screen'), dither: $('dither').value, invert: $('invert').checked, custom: $('custom').value,
+  noTick: p.wrap === fence, ratio: +$('ratio').value, ...Object.fromEntries(SLIDERS.map(([id]) => [id, +$(id).value]))
+});
+
+function update() {
+  const p = PLATFORMS.find(q => q.id === val('plat')), o = options(p), isText = val('src') === 'text';
+  $('imageIn').hidden = isText; $('textIn').hidden = !isText; $('customWrap').hidden = o.style !== 'custom'; $('dither').disabled = isText;
+  for (const [id] of SLIDERS) { $(id).disabled = isText; $(id + 'Out').textContent = Math.round(o[id] * 100); }
+  const src = isText ? (words ||= wordSource()) : picture;
+  const auto = $('auto').checked, r = auto ? fit(src, p, o) : { w: +$('width').value, lines: render(src, +$('width').value, o) };
+  if (auto) $('width').value = r.w;
+  const wide = Math.max(...r.lines.map(l => Array.from(l).length)), c = cost(p, r.lines), over = c.n > c.limit;
+  current = { p, o, lines: r.lines, wide, text: p.wrap(r.lines) };
+  $('widthOut').textContent = r.w + ' characters'; $('ratioOut').textContent = o.ratio.toFixed(2);
+
+  const [page, bubble, text, line] = p[o.theme], st = document.documentElement.style;
+  st.setProperty('--page', page); st.setProperty('--bubble', bubble); st.setProperty('--text', text); st.setProperty('--line', line);
+  $('art').textContent = r.lines.join('\n');
+  layout();
+
+  const dots = o.style === 'braille' ? `, ${(wide * r.lines.length * 8).toLocaleString()} dots` : '';
+  $('count').innerHTML = `<b>${c.n.toLocaleString()}</b>${c.limit < Infinity ? ' of ' + c.limit.toLocaleString() : ''} characters<br>${wide} wide, ${r.lines.length} tall${dots}`;
+  $('meter').hidden = c.limit === Infinity; $('fill').style.width = Math.min(100, c.n / c.limit * 100) + '%'; $('stage').classList.toggle('over', over);
+  $('copy').textContent = p.id === 'plain' ? 'Copy text' : 'Copy for ' + p.name; $('note').textContent = p.note;
+  const drift = !p.code && o.style !== 'braille';
+  const msg = over ? `Too long for ${p.name} by ${(c.n - c.limit).toLocaleString()} characters. Lower the width or turn on "Largest that fits".`
+    : drift ? `${p.name} uses uneven letter widths, so these characters will drift out of line. Braille stays straight.`
+    : wide > safe(p, o) ? `Lines this wide will probably wrap on a ${o.screen === 'pc' ? 'computer' : 'phone'}. About ${safe(p, o)} characters is safe.` : '';
+  $('warn').hidden = !msg; $('warn').firstElementChild.textContent = msg; $('useBraille').hidden = !drift || over;
+  save();
+}
+
+const probe = document.createElement('canvas').getContext('2d');
+function cell(style) { const fam = style === 'braille' ? DOTS : MONO; probe.font = '100px ' + fam; return { fam, k: probe.measureText(style === 'braille' ? '⣿' : 'M').width / 100 }; }
+function layout() {
+  if (!current) return;
+  const { o, lines, wide } = current, { fam, k } = cell(o.style), v = $('view'), cs = getComputedStyle(v), pad = 2 * parseFloat(cs.paddingLeft) + 30;
+  const cw = Math.max(1.2, Math.min((v.clientWidth - pad) / wide, (v.clientHeight - pad) / (lines.length * o.ratio), 13));
+  const a = $('art').style; a.fontFamily = fam; a.fontSize = cw / k + 'px'; a.lineHeight = cw * o.ratio + 'px'; a.width = cw * wide + 1 + 'px';
+}
+
+let queued = false;
+const later = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; update(); }, 16); } };
+document.addEventListener('input', e => {
+  if (e.target.id === 'file') return;
+  if (e.target.id === 'width') $('auto').checked = false;
+  if (['words', 'face', 'outline'].includes(e.target.id)) words = null;
+  if (e.target.name === 'style') $('ratio').value = RATIO();
+  if (e.target.name === 'theme') picture = own || sampleEye(val('theme'));
+  later();
+});
+new ResizeObserver(layout).observe($('view'));
+$('pick').onclick = () => $('file').click();
+$('file').onchange = e => { loadFile(e.target.files[0]); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').classList.remove('over'); });
+addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('over'); loadFile(e.dataTransfer.files[0]); });
+addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])].find(q => q.type.startsWith('image/')); if (f) { e.preventDefault(); loadFile(f); } });
+$('reset').onclick = () => { for (const [id, , , , v] of SLIDERS) $(id).value = v; $('dither').value = 'fs'; $('invert').checked = false; update(); };
+$('useBraille').onclick = () => { document.querySelector('input[name=style][value=braille]').checked = true; $('ratio').value = RATIO(); update(); };
+
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch {}
+  const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.append(a); a.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch {} a.remove(); return ok;
+}
+let flash;
+$('copy').onclick = async () => {
+  const ok = await copyText(current.text), b = $('copy'); b.textContent = ok ? 'Copied' : 'Copy was blocked. Use Save text';
+  clearTimeout(flash); flash = setTimeout(() => { b.textContent = current.p.id === 'plain' ? 'Copy text' : 'Copy for ' + current.p.name; }, 1800);
+};
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+$('saveTxt').onclick = () => download(new Blob([current.lines.join('\n')], { type: 'text/plain;charset=utf-8' }), 'ascii-art.txt');
+function drawPng() {
+  const { p, o, lines, wide } = current, { fam, k } = cell(o.style), cw = Math.min(14, 7800 / wide), ch = cw * o.ratio, c = document.createElement('canvas');
+  c.width = Math.ceil(cw * wide + 48); c.height = Math.ceil(ch * lines.length + 48);
+  const g = c.getContext('2d'); g.fillStyle = p[o.theme][1]; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = p[o.theme][2]; g.font = cw / k + 'px ' + fam; g.textBaseline = 'middle';
+  lines.forEach((l, y) => Array.from(l).forEach((q, x) => g.fillText(q, 24 + x * cw, 24 + (y + .5) * ch)));
+  return c;
+}
+$('savePng').onclick = () => drawPng().toBlob(b => download(b, 'ascii-art.png'));
+
+/* Remember settings between visits (never the picture). */
+const KEEP = ['words','face','outline','custom','auto','width','ratio','dither','invert', ...SLIDERS.map(s => s[0])], PICK = ['src','plat','screen','theme','style'];
+function save() { try { localStorage.asciiArt = JSON.stringify({ f: KEEP.map(i => $(i).type === 'checkbox' ? $(i).checked : $(i).value), r: PICK.map(val) }); } catch {} }
+try {
+  const s = JSON.parse(localStorage.asciiArt);
+  KEEP.forEach((i, n) => { if (s.f[n] !== undefined) $(i)[$(i).type === 'checkbox' ? 'checked' : 'value'] = s.f[n]; });
+  PICK.forEach((n, i) => { for (const r of document.getElementsByName(n)) if (r.value === s.r[i]) r.checked = true; });
+} catch {}
+picture = sampleEye(val('theme'));
+update();
+</script>
+</body>
+</html>

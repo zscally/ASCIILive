@@ -1,0 +1,73 @@
+/* Canary carbon-copy paper and carbon-blue ink for the tool; the stage takes the chat app's own colours. */
+:root{
+  color-scheme:light;
+  --paper:#f7e58b; --paper-lit:#fff6c4; --paper-deep:#e6cd57;
+  --ink:#1d2a78; --ink-soft:#46508f; --pink:#ffb3c4; --pink-ink:#8a0f35;
+  --page:#313338; --bubble:#2b2d31; --text:#dbdee1; --line:#3f4147;
+}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template-columns:392px minmax(0,1fr);background:var(--page);color:var(--ink);
+  font:16px/1.45 Bahnschrift,"DIN Alternate","Barlow","Segoe UI",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid #e0245e;outline-offset:2px}
+[hidden]{display:none!important}
+
+#panel{background:var(--paper);overflow-y:auto;padding:22px 22px 40px}
+h1{font-size:33px;line-height:1.05;margin:0 0 18px;font-weight:700;letter-spacing:-.01em}
+h2{font-size:19px;margin:26px 0 10px;font-weight:700;line-height:1.2}
+p{margin:0}
+.hint{font-size:14px;color:var(--ink-soft);margin-top:8px}
+
+.seg{display:flex;border:2px solid var(--ink);border-radius:6px;overflow:hidden}
+.seg label{flex:1;position:relative;text-align:center;cursor:pointer}
+.seg span{display:grid;place-items:center;min-height:42px;padding:4px 8px}
+.seg label+label span{border-left:2px solid var(--ink)}
+.seg input,.grid input{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}
+.seg input:checked+span,.grid input:checked+span{background:var(--ink);color:var(--paper-lit)}
+.seg input:focus-visible+span,.grid input:focus-visible+span{outline:3px solid #e0245e;outline-offset:-5px}
+
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.grid label{position:relative;cursor:pointer}
+.grid span{display:flex;flex-direction:column;justify-content:center;min-height:52px;padding:6px 12px;background:var(--paper-lit);border-radius:4px;line-height:1.2}
+.grid small{font-size:13px;opacity:.82}
+.grid label:hover input:not(:checked)+span{background:#fff}
+
+#drop{margin-top:10px;border:2px dashed var(--ink);border-radius:6px;padding:14px;text-align:center;background:var(--paper-lit)}
+#drop.over{background:var(--pink);border-style:solid}
+.btn{min-height:44px;padding:8px 18px;border:2px solid var(--ink);border-radius:6px;background:transparent;cursor:pointer;font-weight:600}
+.btn:hover{background:var(--paper-lit)}
+.btn:active{transform:translateY(1px)}
+textarea,select,input[type=text]{width:100%;border:2px solid var(--ink);border-radius:6px;background:var(--paper-lit);padding:9px 11px;min-height:44px}
+textarea{resize:vertical;margin-top:10px;display:block}
+.field{display:block;margin-top:12px}
+.field>b{display:flex;justify-content:space-between;font-weight:500;margin-bottom:4px}
+output{font-variant-numeric:tabular-nums}
+input:disabled,select:disabled{opacity:.45;cursor:not-allowed}
+input[type=range]{width:100%;height:28px;margin:0;accent-color:var(--ink);cursor:pointer;display:block}
+.check{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}
+.check input{width:20px;height:20px;accent-color:var(--ink);margin:0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:26px}
+.row h2{margin:0}
+
+#stage{background:var(--page);color:var(--text);display:grid;grid-template-rows:minmax(0,1fr) auto;height:100%;overflow:hidden}
+#view{display:grid;place-items:center;overflow:auto;padding:26px}
+#bubble{background:var(--bubble);border-radius:8px;padding:14px;max-width:100%}
+#art{margin:0;white-space:pre;overflow:visible;font-kerning:none;font-variant-ligatures:none;tab-size:1}
+#bar{border-top:1px solid var(--line);background:var(--bubble);padding:14px 26px 16px}
+#meter{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-bottom:10px}
+#fill{height:100%;width:0;background:var(--paper)}
+.over #fill{background:var(--pink)}
+#foot{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+#count{flex:1 1 230px;font-variant-numeric:tabular-nums}
+#count b{font-size:20px}
+#stage .btn{border-color:currentColor}
+#stage .btn:hover{background:var(--line)}
+#stage #copy{background:var(--paper);border-color:var(--paper);color:var(--ink)}
+#stage #copy:hover{background:var(--paper-lit)}
+#note{margin-top:10px;font-size:14px;max-width:78ch}
+#warn{margin-top:10px;background:var(--pink);color:var(--pink-ink);border-radius:6px;padding:9px 12px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+#warn span{flex:1 1 240px}
+#stage #warn .btn:hover{background:#fff}
+
+button:disabled{opacity:.45;cursor:not-allowed}

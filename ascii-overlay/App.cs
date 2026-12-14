@@ -1,0 +1,252 @@
+using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+sealed class App : ApplicationContext {
+  sealed class HotKeys : NativeWindow {
+    public Action<int> Hit; public HotKeys() => CreateHandle(new CreateParams());
+    protected override void WndProc(ref Message m) { if (m.Msg == 0x312) Hit?.Invoke((int)m.WParam); base.WndProc(ref m); }
+  }
+  static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+  readonly HotKeys keys = new(); readonly NotifyIcon tray; readonly PanelForm panel; readonly Toast toast = new(); readonly System.Windows.Forms.Timer tick = new() { Interval = 500 }; readonly ToolStripMenuItem toggleItem;
+  OverlayForm overlay; Live live; Settings settings = new(); Rectangle? area; bool picking; long lastFrames, lastContent, lastAt;
+  public bool NoClipboard; public Action<JsonElement> Spy; public PanelForm Panel => panel; public Live Current => live; public OverlayForm Overlay => overlay;
+
+  public App() {
+    var ic = MakeIcon(); panel = new PanelForm(ic);
+    var m = new ContextMenuStrip(); toggleItem = new ToolStripMenuItem("Turn on live ASCII", null, (_, _) => Toggle()) { ShortcutKeyDisplayString = "Ctrl+Shift+F9" }; m.Items.Add(toggleItem);
+    m.Items.Add(new ToolStripMenuItem("Snip to chat art", null, (_, _) => Snip()) { ShortcutKeyDisplayString = "Ctrl+Shift+F10" });
+    m.Items.Add(new ToolStripMenuItem("Controls", null, (_, _) => ShowPanel(true)) { ShortcutKeyDisplayString = "Ctrl+Shift+F11" });
+    m.Items.Add(new ToolStripSeparator()); m.Items.Add("Quit", null, (_, _) => Quit());
+    tray = new NotifyIcon { Icon = ic, Text = "ASCII overlay", Visible = true, ContextMenuStrip = m }; tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowPanel(true); };
+    keys.Hit = id => { if (id == 1) Toggle(); else if (id == 2) Snip(); else ShowPanel(!panel.Visible); };
+    var taken = new List<string>(); for (int i = 1; i <= 3; i++) if (!Win.RegisterHotKey(keys.Handle, i, 0x2 | 0x4 | 0x4000, (uint)(0x77 + i))) taken.Add("F" + (8 + i));
+    tick.Tick += (_, _) => Tick(); tick.Start();
+    panel.Show(); panel.Place(); Win.Top(panel);
+    _ = Begin(taken);
+  }
+  async Task Begin(List<string> taken) {
+    try { await panel.Start(Got); } catch (Exception e) { MessageBox.Show("The control panel could not open: " + e.Message, "ASCII overlay"); return; }
+    if (taken.Count > 0) toast.Say("Another app is using Ctrl+Shift+" + string.Join(", ", taken) + ". Use the tray icon instead.");
+  }
+  void Got(JsonElement e) {
+    switch (e.GetProperty("t").GetString()) {
+      case "ready": panel.Ready = true; State(); break;
+      case "settings": var s = e.GetProperty("s").Deserialize<Settings>(Web); SetSettings(s.Fit()); break;
+      case "toggle": Toggle(); break;
+      case "snip": Snip(); break;
+      case "area": PickArea(); break;
+      case "whole": SetArea(null); break;
+      case "save": SavePicture(); break;
+      case "copy": Copy(e.GetProperty("text").GetString(), e.GetProperty("label").GetString()); break;
+    }
+    Spy?.Invoke(e);
+  }
+  void Copy(string text, string label) {
+    if (NoClipboard) return; // developer checks must not touch the real clipboard
+    try { Clipboard.SetDataObject(text, true, 8, 40); toast.Say(label); }
+    catch (ExternalException) { toast.Say("Another app is holding the clipboard. Press Copy again in the controls."); }
+  }
+  void State() {
+    var on = overlay?.Bounds ?? area ?? Screen.FromControl(panel).Bounds;
+    panel.Send(new { t = "state", on = live != null, area = area != null, w = on.Width, h = on.Height });
+    toggleItem.Text = live != null ? "Turn off live ASCII" : "Turn on live ASCII";
+  }
+  public void SetArea(Rectangle? r) { area = r; if (live != null) { Off(); On(); } State(); }
+  public void SetSettings(Settings s) {
+    bool rebuild = live != null && s.Instant != settings.Instant; settings = s; // this choice is fixed when the overlay starts
+    if (rebuild) { Off(); On(); } else live?.Set(s);
+  }
+  public void Toggle() { if (live != null) Off(); else On(); State(); }
+  void On() {
+    var r = area ?? Screen.FromPoint(Cursor.Position).Bounds; overlay = new OverlayForm(r); overlay.Show(); overlay.Bounds = r;
+    live = new Live(overlay.Handle, r, settings, msg => OnUi(() => { Off(); State(); toast.Say("Live ASCII stopped. " + msg); }));
+    lastFrames = lastContent = 0; lastAt = Stopwatch.GetTimestamp(); Raise();
+  }
+  /// Background threads report here; harmless if the app is already closing.
+  void OnUi(Action act) { try { if (!panel.IsDisposed) panel.BeginInvoke(act); } catch (InvalidOperationException) { } }
+  void Off() { live?.Stop(); live = null; overlay?.Dispose(); overlay = null; }
+  void Raise() { Win.Top(overlay); Win.Top(panel); Win.Top(toast); }
+  void Tick() {
+    if (live == null) return;
+    if (!picking) Raise(); // stay above windows that opened since
+    var s = live.Stats; long now = Stopwatch.GetTimestamp(); double sec = (now - lastAt) / (double)Stopwatch.Frequency;
+    if (panel.Visible) panel.Send(new { t = "stats", fps = Math.Round((s.frames - lastFrames) / sec), content = Math.Round((live.Content - lastContent) / sec), lag = Math.Max(0, Math.Round(live.ShowMs, 1)) });
+    lastFrames = s.frames; lastContent = live.Content; lastAt = now;
+  }
+  PickForm Pick(string hint) {
+    if (picking) return null;
+    picking = true; bool vis = panel.Visible; if (vis) panel.Hide();
+    try { var f = new PickForm(Screen.FromPoint(Cursor.Position), hint); if (f.ShowDialog() == DialogResult.OK) return f; f.Dispose(); return null; }
+    finally { if (vis) panel.Show(); picking = false; Raise(); }
+  }
+  public void Snip() {
+    if (!panel.Ready) return;
+    using var f = Pick("Drag around what you want as chat art. Esc cancels."); if (f == null) return;
+    using var c = f.Crop(); SendSnip(c);
+  }
+  public void SendSnip(Bitmap c) { using var ms = new MemoryStream(); c.Save(ms, ImageFormat.Png); panel.Send(new { t = "snip", img = "data:image/png;base64," + Convert.ToBase64String(ms.ToArray()) }); }
+  void PickArea() {
+    using var f = Pick("Drag the area to turn into live ASCII. Esc cancels."); if (f == null) return;
+    area = new Rectangle(f.Bounds.X + f.Picked.X, f.Bounds.Y + f.Picked.Y, f.Picked.Width, f.Picked.Height); Off(); On(); State();
+  }
+  void SavePicture() {
+    if (live == null) { toast.Say("Turn on live ASCII first."); return; }
+    live.Grab(b => {
+      string msg; try {
+        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "ASCII overlay"); Directory.CreateDirectory(dir);
+        b.Save(Path.Combine(dir, $"ascii-{DateTime.Now:yyyy-MM-dd-HHmmss}.png")); msg = "Saved to Pictures, in the ASCII overlay folder.";
+      } catch (Exception e) { msg = "Could not save the picture. " + e.Message; } finally { b.Dispose(); }
+      OnUi(() => toast.Say(msg));
+    });
+  }
+  public void ShowPanel(bool on) { if (on) { panel.Show(); panel.Activate(); Win.Top(panel); State(); } else panel.Hide(); }
+  public void Quit() { tick.Stop(); Off(); tray.Visible = false; for (int i = 1; i <= 3; i++) Win.UnregisterHotKey(keys.Handle, i); panel.Quitting = true; panel.Close(); ExitThread(); }
+  static Icon MakeIcon() {
+    using var b = new Bitmap(32, 32); using var g = Graphics.FromImage(b); g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(Color.FromArgb(247, 229, 139));
+    using var f = new Font("Consolas", 25, FontStyle.Bold, GraphicsUnit.Pixel); using var br = new SolidBrush(Color.FromArgb(29, 42, 120)); using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+    g.DrawString("@", f, br, new RectangleF(0, -2, 32, 34), sf); return Icon.FromHandle(b.GetHicon());
+  }
+}
+
+static class Program {
+  [STAThread] static void Main(string[] args) {
+    ApplicationConfiguration.Initialize();
+    if (args.Length > 1 && args[0] == "--still") { Test.Still(args[1], args[2]); return; }
+    if (args.Length > 1 && args[0] == "--looks") { Test.Looks(args[1]); return; }
+    if (args.Length > 1 && args[0] == "--quit") { Test.QuitSoon(args[1]); return; }
+    if (args.Length > 1 && args[0] == "--load") { Test.Load(args[1], args.Length > 2 ? int.Parse(args[2]) : 2000); return; }
+    if (args.Length > 1 && args[0] == "--test") { Test.Run(args[1]); return; }
+    using var one = new EventWaitHandle(false, EventResetMode.AutoReset, "AsciiOverlay.Show", out bool first);
+    if (!first) { one.Set(); return; } // already running: bring its controls forward
+    var app = new App(); var ui = new WindowsFormsSynchronizationContext();
+    ThreadPool.RegisterWaitForSingleObject(one, (_, _) => { try { ui.Post(_ => app.ShowPanel(true), null); } catch (InvalidOperationException) { } }, null, -1, false);
+    Application.Run(app);
+  }
+}
+
+/// Developer checks: "--still in.png outFolder" renders every style; "--test outFolder" measures live speed.
+static class Test {
+  public static void Still(string input, string dir) {
+    using var b = new Bitmap(input);
+    foreach (var (n, s) in new[] { ("a", new Settings { Size = 4 }), ("b", new Settings { Style = 1, Size = 4 }), ("c", new Settings { Style = 1, Size = 6 }), ("d", new Settings { Style = 2, Size = 6, Colour = 2 }), ("e", new Settings { Size = 2, Colour = 3 }), ("f", new Settings { Style = 1, Size = 8, Clarity = .5f, Lens = 90 }) }) {
+      using var o = Pipeline.Still(b, s.Fit()); o.Save(Path.Combine(dir, n + ".png"));
+    }
+  }
+  /// "--looks uiFolder": redraw the preview pictures in the panel from looks.js, using the real renderer.
+  public static void Looks(string ui) {
+    var js = File.ReadAllText(Path.Combine(ui, "looks.js")); Directory.CreateDirectory(Path.Combine(ui, "looks"));
+    using var b = new Bitmap(248, 160); using (var g = Graphics.FromImage(b)) {
+      g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit; var r = new Rectangle(0, 0, 248, 160);
+      using (var sky = new LinearGradientBrush(r, Color.FromArgb(30, 60, 130), Color.FromArgb(255, 140, 90), 75f)) g.FillRectangle(sky, r);
+      g.FillEllipse(Brushes.Gold, 150, 16, 58, 58); using var far = new SolidBrush(Color.FromArgb(70, 60, 120)); g.FillPolygon(far, new Point[] { new(0, 130), new(60, 66), new(112, 116), new(170, 74), new(248, 132), new(248, 160), new(0, 160) });
+      using var near = new SolidBrush(Color.FromArgb(28, 28, 60)); g.FillPolygon(near, new Point[] { new(0, 142), new(90, 112), new(180, 146), new(248, 120), new(248, 160), new(0, 160) });
+      using var f = new Font("Segoe UI", 17, FontStyle.Bold, GraphicsUnit.Pixel); g.DrawString("Hello 123", f, Brushes.White, 10, 10);
+    }
+    foreach (var l in JsonDocument.Parse(js[js.IndexOf('[')..]).RootElement.EnumerateArray()) {
+      using var o = Pipeline.Still(b, l.Deserialize<Settings>(new JsonSerializerOptions(JsonSerializerDefaults.Web)).Fit()); o.Save(Path.Combine(ui, "looks", l.GetProperty("id").GetString() + ".png"));
+    }
+  }
+  sealed class Mover : Form {
+    public int N; public Mover() { FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None; Bounds = new Rectangle(200, 200, 900, 560); TopMost = true; ShowInTaskbar = false; DoubleBuffered = true; }
+    protected override void OnPaint(PaintEventArgs e) {
+      var g = e.Graphics; using var br = new LinearGradientBrush(ClientRectangle, Color.MidnightBlue, Color.Orange, 30f); g.FillRectangle(br, ClientRectangle);
+      int x = N * 6 % 700; g.FillEllipse(Brushes.Crimson, x, 130, 220, 220); g.FillRectangle(Brushes.White, 640 - x / 2, 380, 140, 90); using var f = new Font("Arial Black", 60); g.DrawString("LIVE " + N % 100, f, Brushes.White, 40, 20);
+    }
+  }
+  /// "--quit logFile": start, run live, quit; any crash is logged.
+  public static void QuitSoon(string file) {
+    AppDomain.CurrentDomain.UnhandledException += (_, e) => File.AppendAllText(file, e.ExceptionObject + "\n\n");
+    var app = new App { NoClipboard = true }; app.Panel.BeginInvoke(async () => {
+      while (!app.Panel.Ready) await Task.Delay(20);
+      app.SetArea(new Rectangle(200, 200, 300, 200)); app.Toggle(); for (int i = 0; i < 6; i++) { app.SetSettings(new Settings { Size = 4 + i * 2, Style = i % 4 }); await Task.Delay(Random.Shared.Next(5, 60)); } app.Quit(); });
+    Application.Run(app);
+  }
+  /// "--load outFolder": frame rate with slow content, then with the graphics card kept busy like a demanding game.
+  public static void Load(string dir, int span) {
+    AppDomain.CurrentDomain.UnhandledException += (_, e) => File.AppendAllText(Path.Combine(dir, "crash.txt"), e.ExceptionObject + "\n\n");
+    var log = new List<string>(); var app = new App { NoClipboard = true }; var mover = new Mover(); int step = 1; burnDone = false;
+    async Task Go() {
+      try {
+        while (!app.Panel.Ready) await Task.Delay(50);
+        app.Panel.Hide(); mover.Show();
+        async Task Anim() { var sw = Stopwatch.StartNew(); double next = 0; while (!mover.IsDisposed) { if (step == 1 || sw.Elapsed.TotalMilliseconds >= next) { next = sw.Elapsed.TotalMilliseconds + 30; mover.N++; mover.Refresh(); } if (step == 1) await Task.Run(() => DwmFlush()); else await Task.Delay(1); } }
+        var anim = Anim();
+        app.SetSettings(new Settings { Size = 4 }); app.Toggle(); await Task.Delay(600);
+        async Task Measure(string name) { int ms = span; var me = Process.GetCurrentProcess(); var cpu = me.TotalProcessorTime;
+          var q = new System.Collections.Concurrent.ConcurrentQueue<long>(); long m0 = app.Current.Missed; int n0 = mover.N; app.Current.Times = q; await Task.Delay(ms); app.Current.Times = null;
+          var t = q.ToArray(); var gaps = t.Zip(t.Skip(1), (x, y) => (y - x) * 1000.0 / Stopwatch.Frequency).OrderByDescending(x => x).ToArray();
+          log.Add($"{name}: {t.Length * 1000.0 / ms:0} fps, content {(mover.N - n0) * 1000.0 / ms:0}, slowest 1% {(gaps.Length > 50 ? 1000 / gaps.Take(gaps.Length / 100 + 1).Average() : 0):0} fps, worst gap {gaps.FirstOrDefault():0.0} ms, missed {app.Current.Missed - m0}, to monitor {app.Current.ShowMs:0.0} ms, gpu {app.Current.Stats.gpu:0.00} ms");
+        }
+        foreach (var (n, s) in new[] { ("old best, dots 4px", new Settings { Size = 4, Clarity = 0 }), ("every pixel, dots 2px", new Settings { Size = 2, Lens = 200 }), ("letters 4px", new Settings { Style = 1, Size = 4 }), ("letters 3px, clear spot", new Settings { Style = 1, Size = 3, Lens = 200 }) }) { app.SetSettings(s); await Task.Delay(400); await Measure(n); }
+        step = 5; await Measure("content at about 30 fps"); step = 1;
+        foreach (int ms in new[] { 4, 10, 18 }) { burnDone = false; var th = new Thread(() => Burn(ms)) { IsBackground = true }; th.Start(); await Task.Delay(700); await Measure($"graphics card busy, {ms} ms game frames"); burnDone = true; th.Join(); }
+        await Task.Delay(300); int k = 0; async Task Fiddle() { while (k >= 0) { app.SetSettings(new Settings { Style = k % 2, Size = 4 + k++ % 6 * 2 }.Fit()); await Task.Delay(40); } }
+        var fid = Fiddle(); await Measure("dragging the size slider"); k = -1; await fid;
+        app.SetSettings(new Settings { Style = 1, Size = 3, Instant = false }); await Task.Delay(500); await Measure("instant response off");
+        app.Toggle(); mover.Dispose(); await anim.ContinueWith(_ => { });
+      } catch (Exception e) { log.Add(e.ToString()); }
+      File.WriteAllLines(Path.Combine(dir, "load.txt"), log); app.Quit();
+    }
+    app.Panel.BeginInvoke(() => { _ = Go(); }); Application.Run(app);
+  }
+  static volatile bool burnDone;
+  static void Burn(int ms) {
+    Vortice.Direct3D11.D3D11.D3D11CreateDevice(null, Vortice.Direct3D.DriverType.Hardware, 0, null, out Vortice.Direct3D11.ID3D11Device d).CheckError();
+    using (d) {
+      var c = d.ImmediateContext; Vortice.D3DCompiler.Compiler.Compile("RWTexture2D<float> o:register(u0); cbuffer C:register(b0){int n;int3 p;} [numthreads(8,8,1)] void M(uint3 i:SV_DispatchThreadID){float a=i.x*.001,b=i.y*.002;[loop]for(int k=0;k<n;k++){a=sin(a+b);b=cos(b*1.1+a);}o[i.xy]=a+b;}", "M", "x", "cs_5_0", out var blob, out _).CheckError();
+      using var sh = d.CreateComputeShader(blob.AsBytes()); using var t = d.CreateTexture2D(new Vortice.Direct3D11.Texture2DDescription { Width = 1920, Height = 1080, MipLevels = 1, ArraySize = 1, Format = Vortice.DXGI.Format.R32_Float, SampleDescription = new Vortice.DXGI.SampleDescription(1, 0), BindFlags = Vortice.Direct3D11.BindFlags.UnorderedAccess });
+      using var u = d.CreateUnorderedAccessView(t); using var cb = d.CreateBuffer(new Vortice.Direct3D11.BufferDescription(16, Vortice.Direct3D11.BindFlags.ConstantBuffer)); using var q = d.CreateQuery(new Vortice.Direct3D11.QueryDescription(Vortice.Direct3D11.QueryType.Event));
+      double n = 200; c.CSSetShader(sh); c.CSSetUnorderedAccessView(0, u); c.CSSetConstantBuffer(0, cb);
+      while (!burnDone) {
+        var sw = Stopwatch.StartNew(); unsafe { int* v = stackalloc int[4]; v[0] = (int)n; c.UpdateSubresource(cb, 0, null, (IntPtr)v, 0, 0); } c.Dispatch(240, 135, 1); c.End(q); c.Flush();
+        while (c.GetData(q, IntPtr.Zero, 0, 0).Code != 0) Thread.Sleep(0);
+        n = Math.Clamp(n * Math.Clamp(ms / sw.Elapsed.TotalMilliseconds, .7, 1.4), 10, 400000);
+      }
+    }
+  }
+  [DllImport("dwmapi.dll")] static extern int DwmFlush();
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+  [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint a);
+  [DllImport("user32.dll")] static extern IntPtr PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+  public static void Run(string dir) {
+    var log = new List<string>(); var app = new App(); var me = Process.GetCurrentProcess(); var mover = new Mover();
+    async Task Go() {
+      try {
+        while (!app.Panel.Ready) await Task.Delay(50);
+        await Task.Delay(400);
+        using (var fs = File.Create(Path.Combine(dir, "panel.png"))) await app.Panel.Web.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, fs);
+        app.Panel.Hide(); mover.Show(); bool moving = true;
+        async Task Anim() { while (!mover.IsDisposed) { if (moving) { mover.N++; mover.Refresh(); } await Task.Run(() => DwmFlush()); } }
+        _ = Anim();
+        async Task Measure(string name, int ms) {
+          await Task.Delay(400); if (app.Current == null) { log.Add(name + ": STOPPED"); return; }
+          me.Refresh(); var a = app.Current.Stats; var cpu = me.TotalProcessorTime; var sw = Stopwatch.StartNew(); int n0 = mover.N; await Task.Delay(ms);
+          me.Refresh(); var b = app.Current.Stats; log.Add($"{name}: {(b.frames - a.frames) / sw.Elapsed.TotalSeconds:0} fps (content {(mover.N - n0) / sw.Elapsed.TotalSeconds:0}), gpu {b.gpu:0.000} ms, capture-to-present {b.lag:0.00} ms (waiting for Windows {app.Current.WaitMs:0.00}), last change {app.Current.LastChange}, cpu {(me.TotalProcessorTime - cpu).TotalMilliseconds / sw.ElapsedMilliseconds * 100:0.0}% of one core");
+        }
+        async Task Save(string name) { var t = new TaskCompletionSource(); app.Current.Grab(b => { b.Save(Path.Combine(dir, name)); b.Dispose(); t.SetResult(); }); await Task.WhenAny(t.Task, Task.Delay(2000)); }
+        app.SetArea(new Rectangle(200, 200, 900, 560)); app.SetSettings(new Settings { Size = 6 }); app.Toggle();
+        await Measure("area braille", 1200);
+        log.Add("clicks reach the window underneath: " + (WindowFromPoint(new Point(650, 480)) == mover.Handle));
+        SetWindowDisplayAffinity(app.Overlay.Handle, 0); await Task.Delay(120); // let one screenshot see the overlay, to prove it is on the monitor
+        using (var shot = new Bitmap(900, 560)) { using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(200, 200, 0, 0, shot.Size); shot.Save(Path.Combine(dir, "on-monitor.png")); }
+        SetWindowDisplayAffinity(app.Overlay.Handle, 0x11); await Task.Delay(150); await Save("live-a.png"); await Task.Delay(300); await Save("live-b.png");
+        app.SetSettings(new Settings { Style = 1, Size = 8 }); await Task.Delay(300); await Save("live-shaped.png");
+        app.SetArea(null); app.SetSettings(new Settings { Size = 4 }); await Measure("whole screen braille 4px", 1500);
+        app.SetSettings(new Settings { Style = 1, Size = 6 }); await Measure("whole screen shaped 6px", 1500);
+        moving = false; await Measure("whole screen, test window still", 1500);
+        app.Toggle(); app.NoClipboard = true; string snipped = null; app.Spy = e => { if (e.GetProperty("t").GetString() == "copy") snipped = e.GetProperty("label").GetString(); };
+        async Task Drag() { PickForm f = null; while ((f = Application.OpenForms.OfType<PickForm>().FirstOrDefault()) == null || !f.Visible) await Task.Delay(30); await Task.Delay(250); IntPtr P(int x, int y) => (IntPtr)(y << 16 | x);
+          PostMessage(f.Handle, 0x201, 1, P(220, 210)); PostMessage(f.Handle, 0x200, 1, P(700, 500)); PostMessage(f.Handle, 0x202, 0, P(1080, 740)); }
+        _ = Drag(); app.Snip(); for (int i = 0; i < 40 && snipped == null; i++) await Task.Delay(50); log.Add("mouse snip: " + (snipped ?? "FAILED")); mover.Dispose();
+        var got = new TaskCompletionSource<string>(); app.Spy = e => { if (e.GetProperty("t").GetString() == "copy") got.TrySetResult(e.GetProperty("label").GetString() + "\n" + e.GetProperty("text").GetString()); };
+        app.NoClipboard = true; var sn = Stopwatch.StartNew(); using (var img = new Bitmap(Path.Combine(dir, "live-a.png"))) app.SendSnip(img);
+        await Task.WhenAny(got.Task, Task.Delay(5000)); log.Add($"snip: {sn.ElapsedMilliseconds} ms\n" + (got.Task.IsCompleted ? got.Task.Result : "NOTHING CAME BACK"));
+      } catch (Exception e) { log.Add(e.ToString()); }
+      File.WriteAllLines(Path.Combine(dir, "log.txt"), log); app.Quit();
+    }
+    app.Panel.BeginInvoke(() => { _ = Go(); }); Application.Run(app);
+  }
+}
