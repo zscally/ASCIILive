@@ -147,6 +147,9 @@ sealed class Live {
   public void Freeze(Action ready) { held = ready; hold = ++holds; }
   public void Thaw() { hold = 0; }
   public void Grab(Action<Bitmap> done) { want = done; dirty = true; }
+  /// A normal window that gets a copy of every frame, for Discord, Zoom or OBS to capture. Zero for none.
+  public IntPtr Share { get => share; set { share = value; dirty = true; } }
+  volatile nint share;
   public void Stop() { stop = true; thread.Join(1500); }
 
   /// Did anything change inside our area? Skipping the rest of the screen saves work.
@@ -190,6 +193,30 @@ sealed class Live {
     for (int i = 0; i < 40 && chain.GetFrameStatistics(out var f).Success && f.PresentCount < chain.LastPresentCount; i++) Thread.Sleep(1);
   }
 
+  // The share window's own swap chain. Windows stretches its fixed-size picture to fit the window.
+  // It uses the older copy model on purpose: the picture lands in the window itself, so apps that read windows the old way
+  // (Discord's window capture can) see every frame. With the newer flip model they only ever got the first one.
+  IDXGISwapChain1 mirror; ID3D11Texture2D mirrorBuf; nint mirrorFor;
+  void DropMirror() { mirrorBuf?.Dispose(); mirror?.Dispose(); mirrorBuf = null; mirror = null; mirrorFor = 0; }
+  /// Copies the finished frame before Present, while the back buffer still holds it.
+  void Mirror(ID3D11Device dev, IDXGIFactory2 factory, ID3D11Texture2D back, int w, int h) {
+    nint want = share;
+    if (want != mirrorFor) {
+      DropMirror();
+      if (want != 0) try {
+        mirror = factory.CreateSwapChainForHwnd(dev, want, new SwapChainDescription1 { Width = (uint)w, Height = (uint)h, Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0), BufferUsage = Usage.RenderTargetOutput, BufferCount = 1, SwapEffect = SwapEffect.Discard, Scaling = Scaling.Stretch, AlphaMode = Vortice.DXGI.AlphaMode.Ignore });
+        factory.MakeWindowAssociation(want, WindowAssociationFlags.IgnoreAll);
+        mirrorBuf = mirror.GetBuffer<ID3D11Texture2D>(0); mirrorFor = want;
+      } catch (SharpGenException) { DropMirror(); share = 0; return; }
+    }
+    if (mirror != null) dev.ImmediateContext.CopyResource(mirrorBuf, back);
+  }
+  void ShowMirror() {
+    if (mirror == null) return;
+    var hr = mirror.Present(0, PresentFlags.None); // hidden or minimised windows report "occluded", which is fine
+    if (hr.Failure) { DropMirror(); share = 0; }
+  }
+
   void Run() {
     using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory2>();
     IDXGIAdapter1 adapter = null; IDXGIOutput1 output = null; var mon = Rectangle.Empty; var centre = new Point(area.X + area.Width / 2, area.Y + area.Height / 2);
@@ -218,7 +245,7 @@ sealed class Live {
             if (!dirty) { Thread.Sleep(8); continue; }
             dirty = false; pipe.Render(settings, rtv, w, h, area.X - mon.X, area.Y - mon.Y, new Point(pointer.X - area.X, pointer.Y - area.Y));
             var still = want; if (still != null) { want = null; still(pipe.Read(back, w, h)); }
-            chain.Present(0, tear ? PresentFlags.AllowTearing : PresentFlags.Restart).CheckError(); continue;
+            Mirror(dev, factory, back, w, h); chain.Present(0, tear ? PresentFlags.AllowTearing : PresentFlags.Restart).CheckError(); ShowMirror(); continue;
           }
           // Give Windows time to hide us from capture again, so the first new frame is the real desktop.
           if (holding != 0) { holding = 0; have = false; Thread.Sleep(120); }
@@ -253,7 +280,9 @@ sealed class Live {
           pipe.Render(settings, rtv, w, h, area.X - mon.X, area.Y - mon.Y, new Point(Cursor.Position.X - area.X, Cursor.Position.Y - area.Y));
           if (timed) { pipe.Ctx.End(t1); pipe.Ctx.End(dj); timing = true; }
           var grab = want; if (grab != null) { want = null; grab(pipe.Read(back, w, h)); }
+          Mirror(dev, factory, back, w, h);
           chain.Present(0, tear ? PresentFlags.AllowTearing : PresentFlags.Restart).CheckError(); // straight to the monitor, or at the next refresh
+          ShowMirror();
           Track(chain, fresh ? info.LastPresentTime : 0);
           Interlocked.Increment(ref frames); Times?.Enqueue(Stopwatch.GetTimestamp());
           if (fresh && info.LastPresentTime != 0) lagMs += ((Stopwatch.GetTimestamp() - info.LastPresentTime) * 1000.0 / Stopwatch.Frequency - lagMs) * .05;
@@ -261,7 +290,7 @@ sealed class Live {
             timing = false; if (!q.Disjoint) gpuMs += ((b - a) * 1000.0 / q.Frequency - gpuMs) * .1;
           }
         }
-      } finally { dup?.Dispose(); }
+      } finally { dup?.Dispose(); DropMirror(); }
     }
   }
 }

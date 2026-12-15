@@ -27,6 +27,38 @@ sealed class OverlayForm : Form {
   protected override void OnPaintBackground(PaintEventArgs e) { }
 }
 
+/// An ordinary window showing the live ASCII picture. Screen sharing can capture it, unlike the overlay.
+/// Closing it only hides it, so the live loop never draws into a window that is gone. With live off it keeps the last frame.
+sealed class ShareForm : Form {
+  public Action Closed1; Size shape; public Size Shape => shape;
+  public ShareForm(Icon ic) {
+    Text = "ASCII overlay - share this window"; Icon = ic; BackColor = Color.Black; AutoScaleMode = AutoScaleMode.None; StartPosition = FormStartPosition.Manual; MinimumSize = new Size(240, 160);
+    SetStyle(ControlStyles.Opaque | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+  }
+  protected override void OnPaintBackground(PaintEventArgs e) { }
+  protected override void OnPaint(PaintEventArgs e) { }
+  /// Matches the picture's shape and puts the window at half the picture's size, in the middle of the cursor's screen.
+  public void Fit(Size picture) {
+    shape = picture; var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+    int cw = Math.Min(picture.Width / 2, wa.Width * 2 / 3), ch = cw * picture.Height / Math.Max(1, picture.Width);
+    ClientSize = new Size(cw, ch); Location = new Point(wa.X + (wa.Width - Width) / 2, wa.Y + (wa.Height - Height) / 2);
+  }
+  protected override void OnFormClosing(FormClosingEventArgs e) { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); Closed1?.Invoke(); } base.OnFormClosing(e); }
+  [StructLayout(LayoutKind.Sequential)] struct R { public int L, T, Rt, B; }
+  /// Keeps the picture's shape while the window is dragged bigger or smaller, so nothing looks squashed.
+  protected override void WndProc(ref Message m) {
+    if (m.Msg == 0x214 && shape.Width > 0 && shape.Height > 0) { // WM_SIZING
+      var r = Marshal.PtrToStructure<R>(m.LParam); int fw = Width - ClientSize.Width, fh = Height - ClientSize.Height, edge = (int)m.WParam;
+      int cw = r.Rt - r.L - fw, ch = r.B - r.T - fh;
+      if (edge is 3 or 6) cw = ch * shape.Width / shape.Height; else ch = cw * shape.Height / shape.Width; // top or bottom edge: height leads
+      if (edge is 1 or 4 or 7) r.L = r.Rt - cw - fw; else r.Rt = r.L + cw + fw;
+      if (edge is 3 or 4 or 5) r.T = r.B - ch - fh; else r.B = r.T + ch + fh;
+      Marshal.StructureToPtr(r, m.LParam, false); m.Result = 1; return;
+    }
+    base.WndProc(ref m);
+  }
+}
+
 /// Frozen, dimmed copy of the screen to drag a box on. Esc or right-click cancels.
 sealed class PickForm : Form {
   static readonly Color Paper = Color.FromArgb(247, 229, 139), Ink = Color.FromArgb(29, 42, 120);

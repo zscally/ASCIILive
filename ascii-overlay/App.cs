@@ -10,21 +10,22 @@ sealed class App : ApplicationContext {
     protected override void WndProc(ref Message m) { if (m.Msg == 0x312) Hit?.Invoke((int)m.WParam); base.WndProc(ref m); }
   }
   static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
-  readonly HotKeys keys = new(); readonly NotifyIcon tray; readonly PanelForm panel; readonly Toast toast = new(); readonly System.Windows.Forms.Timer tick = new() { Interval = 500 }; readonly ToolStripMenuItem toggleItem;
+  readonly HotKeys keys = new(); readonly NotifyIcon tray; readonly PanelForm panel; readonly Toast toast = new(); readonly System.Windows.Forms.Timer tick = new() { Interval = 500 }; readonly ToolStripMenuItem toggleItem; readonly ShareForm share;
   OverlayForm overlay; Live live; Settings settings = new(); Rectangle? area; bool picking; long lastFrames, lastContent, lastAt;
   public bool NoClipboard; public Action<JsonElement> Spy; public PanelForm Panel => panel; public Live Current => live; public OverlayForm Overlay => overlay;
 
   public App() {
-    var ic = MakeIcon(); panel = new PanelForm(ic);
+    var ic = MakeIcon(); panel = new PanelForm(ic); share = new ShareForm(ic) { Closed1 = () => { if (live != null) live.Share = 0; State(); } };
     var m = new ContextMenuStrip(); toggleItem = new ToolStripMenuItem("Turn on live ASCII", null, (_, _) => Toggle()) { ShortcutKeyDisplayString = "Ctrl+Shift+F9" }; m.Items.Add(toggleItem);
     m.Items.Add(new ToolStripMenuItem("Snip to chat art", null, (_, _) => Snip()) { ShortcutKeyDisplayString = "Ctrl+Shift+F10" });
     m.Items.Add(new ToolStripMenuItem("Take an ASCII screenshot", null, (_, _) => Screenshot()) { ShortcutKeyDisplayString = "Ctrl+Shift+F12" });
+    m.Items.Add(new ToolStripMenuItem("Window for screen sharing", null, (_, _) => Share()) { ShortcutKeyDisplayString = "Ctrl+Shift+F7" });
     m.Items.Add(new ToolStripMenuItem("Freeze or unfreeze", null, (_, _) => Freeze()) { ShortcutKeyDisplayString = "Ctrl+Shift+F8" });
     m.Items.Add(new ToolStripMenuItem("Controls", null, (_, _) => ShowPanel(true)) { ShortcutKeyDisplayString = "Ctrl+Shift+F11" });
     m.Items.Add(new ToolStripSeparator()); m.Items.Add("Quit", null, (_, _) => Quit());
     tray = new NotifyIcon { Icon = ic, Text = "ASCII overlay", Visible = true, ContextMenuStrip = m }; tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowPanel(true); };
-    keys.Hit = id => { if (id == 0) Freeze(); else if (id == 1) Toggle(); else if (id == 2) Snip(); else if (id == 3) ShowPanel(!panel.Visible); else Screenshot(); };
-    var taken = new List<string>(); for (int i = 0; i <= 4; i++) if (!Win.RegisterHotKey(keys.Handle, i, 0x2 | 0x4 | 0x4000, (uint)(0x77 + i))) taken.Add("F" + (8 + i));
+    keys.Hit = id => { if (id == 0) Freeze(); else if (id == 1) Toggle(); else if (id == 2) Snip(); else if (id == 3) ShowPanel(!panel.Visible); else if (id == 4) Screenshot(); else Share(); };
+    var taken = new List<string>(); for (int i = 0; i <= 5; i++) if (!Win.RegisterHotKey(keys.Handle, i, 0x2 | 0x4 | 0x4000, (uint)(i == 5 ? 0x76 : 0x77 + i))) taken.Add("F" + (i == 5 ? 7 : 8 + i));
     tick.Tick += (_, _) => Tick(); tick.Start();
     panel.Show(); panel.Place(); Win.Top(panel);
     _ = Begin(taken);
@@ -43,6 +44,7 @@ sealed class App : ApplicationContext {
       case "whole": SetArea(null); break;
       case "shot": Screenshot(); break;
       case "freeze": Freeze(); break;
+      case "share": Share(); break;
       case "folder": Directory.CreateDirectory(Folder); Process.Start(new ProcessStartInfo(Folder) { UseShellExecute = true }); break;
       case "render": RenderPicture(e.GetProperty("img").GetString()); break;
       case "copy": Copy(e.GetProperty("text").GetString(), e.GetProperty("label").GetString()); break;
@@ -56,7 +58,7 @@ sealed class App : ApplicationContext {
   }
   void State() {
     var on = overlay?.Bounds ?? area ?? Screen.FromControl(panel).Bounds;
-    panel.Send(new { t = "state", on = live != null, frozen = live is { Frozen: true }, area = area != null, w = on.Width, h = on.Height });
+    panel.Send(new { t = "state", on = live != null, frozen = live is { Frozen: true }, sharing = share.Visible, area = area != null, w = on.Width, h = on.Height });
     toggleItem.Text = live != null ? "Turn off live ASCII" : "Turn on live ASCII";
   }
   public void SetArea(Rectangle? r) { area = r; if (live != null) { Off(); On(); } State(); }
@@ -68,7 +70,16 @@ sealed class App : ApplicationContext {
   void On() {
     var r = area ?? Screen.FromPoint(Cursor.Position).Bounds; overlay = new OverlayForm(r); overlay.Show(); overlay.Bounds = r;
     live = new Live(overlay.Handle, r, settings, msg => OnUi(() => { Off(); State(); toast.Say("Live ASCII stopped. " + msg); }));
+    if (share.Visible) { if (share.Shape != r.Size) share.Fit(r.Size); live.Share = share.Handle; }
     lastFrames = lastContent = 0; lastAt = Stopwatch.GetTimestamp(); Raise();
+  }
+  /// Opens or closes the window that Discord, Zoom, Teams or OBS can share. Turns live ASCII on if needed.
+  public void Share() {
+    if (share.Visible) { share.Hide(); if (live != null) live.Share = 0; State(); return; }
+    if (live == null) On();
+    if (share.Shape != overlay.Bounds.Size) share.Fit(overlay.Bounds.Size); // keeps your size and place after the first time
+    share.Show(); live.Share = share.Handle; Win.Top(overlay);
+    toast.Say("In Discord or Zoom, share the window called \"ASCII overlay - share this window\". It can sit behind other windows."); State();
   }
   /// Holds one frame and lets screen capture see it, so the Snipping Tool works. Again to carry on.
   public void Freeze() {
@@ -135,7 +146,7 @@ sealed class App : ApplicationContext {
     });
   }
   public void ShowPanel(bool on) { if (on) { panel.Show(); panel.Activate(); Win.Top(panel); State(); } else panel.Hide(); }
-  public void Quit() { tick.Stop(); Off(); tray.Visible = false; for (int i = 0; i <= 4; i++) Win.UnregisterHotKey(keys.Handle, i); panel.Quitting = true; panel.Close(); ExitThread(); }
+  public void Quit() { tick.Stop(); Off(); share.Dispose(); tray.Visible = false; for (int i = 0; i <= 5; i++) Win.UnregisterHotKey(keys.Handle, i); panel.Quitting = true; panel.Close(); ExitThread(); }
   static Icon MakeIcon() {
     using var b = new Bitmap(32, 32); using var g = Graphics.FromImage(b); g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(Color.FromArgb(247, 229, 139));
     using var f = new Font("Consolas", 25, FontStyle.Bold, GraphicsUnit.Pixel); using var br = new SolidBrush(Color.FromArgb(29, 42, 120)); using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -151,6 +162,8 @@ static class Program {
     if (args.Length > 1 && args[0] == "--quit") { Test.QuitSoon(args[1]); return; }
     if (args.Length > 1 && args[0] == "--load") { Test.Load(args[1], args.Length > 2 ? int.Parse(args[2]) : 2000); return; }
     if (args.Length > 1 && args[0] == "--test") { Test.Run(args[1]); return; }
+    if (args.Length > 1 && args[0] == "--share") { Test.ShareCheck(args[1]); return; }
+    if (args.Length > 1 && args[0] == "--methods") { Test.Methods(args[1]); return; }
     using var one = new EventWaitHandle(false, EventResetMode.AutoReset, "AsciiOverlay.Show", out bool first);
     if (!first) { one.Set(); return; } // already running: bring its controls forward
     var app = new App(); var ui = new WindowsFormsSynchronizationContext();
@@ -245,6 +258,74 @@ static class Test {
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
   [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint a);
   [DllImport("user32.dll")] static extern IntPtr PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+  /// What window capture (Discord, Zoom, OBS) gets from a window, even one behind others.
+  static Bitmap WindowPicture(Form f) {
+    var b = new Bitmap(f.Width, f.Height); using (var g = Graphics.FromImage(b)) { var dc = g.GetHdc(); PrintWindow(f.Handle, dc, 2); g.ReleaseHdc(dc); } return b;
+  }
+  /// "--share outFolder": the sharing window shows the live picture, keeps updating behind other windows, and closes cleanly.
+  public static void ShareCheck(string dir) {
+    var log = new List<string>(); var app = new App { NoClipboard = true }; var mover = new Mover();
+    async Task Go() {
+      try {
+        while (!app.Panel.Ready) await Task.Delay(50);
+        app.Panel.Hide(); mover.Show(); bool run = true; async Task Anim() { while (run) { mover.N++; mover.Refresh(); await Task.Run(() => DwmFlush()); } } var anim = Anim();
+        app.SetArea(Environment.GetEnvironmentVariable("ASCII_TEST_WHOLE") == "1" ? null : new Rectangle(200, 200, 900, 560)); app.SetSettings(new Settings { Style = 1, Size = 6 }); app.Toggle(); await Task.Delay(1500);
+        long f0 = app.Current.Stats.frames; var sw = Stopwatch.StartNew(); await Task.Delay(1000); log.Add($"without sharing window: {(app.Current.Stats.frames - f0) / sw.Elapsed.TotalSeconds:0} fps");
+        app.Share(); var share = Application.OpenForms.OfType<ShareForm>().First(); await Task.Delay(600);
+        log.Add($"sharing window: visible {share.Visible}, client {share.ClientSize.Width}x{share.ClientSize.Height}, title \"{share.Text}\"");
+        f0 = app.Current.Stats.frames; sw.Restart(); await Task.Delay(1000); log.Add($"with sharing window: {(app.Current.Stats.frames - f0) / sw.Elapsed.TotalSeconds:0} fps");
+        var keep = new TaskCompletionSource<Bitmap>(); app.Current.Grab(b => keep.SetResult(b)); using var own = await keep.Task; own.Save(Path.Combine(dir, "overlay.png"));
+        using (var a = WindowPicture(share)) a.Save(Path.Combine(dir, "share-front.png"));
+        // behind the test window and the overlay: window capture should still see new frames
+        share.Location = new Point(260, 260); SetWindowPos(share.Handle, (IntPtr)1, 0, 0, 0, 0, 0x1 | 0x2 | 0x10); await Task.Delay(400);
+        using var b1 = WindowPicture(share); await Task.Delay(300); using var b2 = WindowPicture(share);
+        b1.Save(Path.Combine(dir, "share-behind-1.png")); b2.Save(Path.Combine(dir, "share-behind-2.png"));
+        int diff = 0; for (int y = 40; y < b1.Height; y += 5) for (int x = 10; x < b1.Width; x += 5) if (b1.GetPixel(x, y) != b2.GetPixel(x, y)) diff++;
+        log.Add($"behind other windows, changed points between two captures 0.3 s apart: {diff}");
+        app.Toggle(); await Task.Delay(400); using (var c = WindowPicture(share)) c.Save(Path.Combine(dir, "share-live-off.png")); log.Add("live off, sharing window still open: " + share.Visible);
+        app.Toggle(); await Task.Delay(500); using (var c = WindowPicture(share)) c.Save(Path.Combine(dir, "share-live-on-again.png"));
+        share.Close(); await Task.Delay(300); log.Add($"after closing: visible {share.Visible}, disposed {share.IsDisposed}, live still on {app.Current != null}, share handle {app.Current.Share}");
+        app.Share(); await Task.Delay(400); log.Add("reopened: " + share.Visible); app.Share(); await Task.Delay(200); log.Add("hotkey again closes: " + !share.Visible);
+        run = false; await anim; mover.Dispose();
+      } catch (Exception e) { log.Add(e.ToString()); }
+      File.WriteAllLines(Path.Combine(dir, "share.txt"), log); app.Quit();
+    }
+    app.Panel.BeginInvoke(() => { _ = Go(); }); Application.Run(app);
+  }
+  [DllImport("user32.dll")] static extern IntPtr GetWindowDC(IntPtr h);
+  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+  [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr d, int x, int y, int w, int h, IntPtr s, int sx, int sy, uint op);
+  static Bitmap Blt(Form f) {
+    var b = new Bitmap(f.Width, f.Height); using (var g = Graphics.FromImage(b)) { var d = g.GetHdc(); var w = GetWindowDC(f.Handle); BitBlt(d, 0, 0, f.Width, f.Height, w, 0, 0, 0x00CC0020 | 0x40000000); ReleaseDC(f.Handle, w); g.ReleaseHdc(d); } return b;
+  }
+  static Bitmap Print(Form f, uint flags) { var b = new Bitmap(f.Width, f.Height); using (var g = Graphics.FromImage(b)) { var dc = g.GetHdc(); PrintWindow(f.Handle, dc, flags); g.ReleaseHdc(dc); } return b; }
+  /// "--methods outFolder": which ways of capturing one window see it move. Each is grabbed twice, 0.3 s apart.
+  public static void Methods(string dir) {
+    var log = new List<string>(); var app = new App { NoClipboard = true }; var mover = new Mover();
+    async Task Go() {
+      try {
+        while (!app.Panel.Ready) await Task.Delay(50);
+        app.Panel.Hide(); mover.Show(); bool run = true; async Task Anim() { while (run) { mover.N++; mover.Refresh(); await Task.Run(() => DwmFlush()); } } var anim = Anim();
+        app.SetArea(new Rectangle(200, 200, 900, 560)); app.SetSettings(new Settings { Style = 1, Size = 6 }); app.Toggle(); await Task.Delay(1000);
+        app.Share(); var share = Application.OpenForms.OfType<ShareForm>().First(); await Task.Delay(600);
+        async Task Try(string where) {
+          foreach (var (name, grab) in new (string, Func<Bitmap>)[] { ("BitBlt window", () => Blt(share)), ("PrintWindow plain", () => Print(share, 0)), ("PrintWindow full content", () => Print(share, 2)) }) {
+            using var a = grab(); await Task.Delay(300); using var b = grab();
+            int diff = 0, dark = 0, n = 0; for (int y = 40; y < a.Height - 8; y += 5) for (int x = 10; x < a.Width - 8; x += 5) { n++; var c = b.GetPixel(x, y); if (a.GetPixel(x, y) != c) diff++; if (c.R + c.G + c.B < 30) dark++; }
+            b.Save(Path.Combine(dir, $"{where}-{name}.png".Replace(' ', '_'))); log.Add($"{where}, {name}: {100.0 * diff / n:0}% changed, {100.0 * dark / n:0}% black");
+          }
+        }
+        share.Location = new Point(1300, 200); await Task.Delay(400); await Try("in view");
+        share.Location = new Point(260, 260); SetWindowPos(share.Handle, (IntPtr)1, 0, 0, 0, 0, 0x1 | 0x2 | 0x10); await Task.Delay(400); await Try("behind");
+        share.WindowState = FormWindowState.Minimized; await Task.Delay(400); await Try("minimised"); share.WindowState = FormWindowState.Normal;
+        run = false; await anim; mover.Dispose();
+      } catch (Exception e) { log.Add(e.ToString()); }
+      File.WriteAllLines(Path.Combine(dir, "methods.txt"), log); app.Quit();
+    }
+    app.Panel.BeginInvoke(() => { _ = Go(); }); Application.Run(app);
+  }
   public static void Run(string dir) {
     var log = new List<string>(); var app = new App(); var me = Process.GetCurrentProcess(); var mover = new Mover();
     async Task Go() {
